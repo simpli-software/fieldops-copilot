@@ -94,14 +94,14 @@ describe('keywords / sopQuery', () => {
   });
   it('uses the known tables for known types and symptoms, including canonical names', () => {
     expect(sopQuery({ assetType: 'forklift', symptom: 'hydraulics' })).toEqual({
-      typeTerms: ['forklift', 'fork lift'], symptomTerms: ['hydraulics', 'hydraulic', 'mast drift'], contextTerms: [], keywordTerms: [],
+      typeTerms: ['forklift', 'fork lift'], symptomTerms: ['hydraulics', 'hydraulic', 'mast drift'], contextTerms: [], keywordTerms: [], requireContext: false,
     });
     expect(sopQuery({ symptom: 'fault-code' }).symptomTerms).toEqual(['fault code', 'dtc']);
     expect(sopQuery({ symptom: 'check engine light is on' }).symptomTerms).toEqual(['fault code', 'dtc']);
   });
   it('falls back to the caller\'s own words for unknown types and symptoms', () => {
     expect(sopQuery({ assetType: 'Tower crane', symptom: 'cable fraying near hook' })).toEqual({
-      typeTerms: ['tower', 'crane'], symptomTerms: ['cable', 'fraying', 'hook'], contextTerms: [], keywordTerms: [],
+      typeTerms: ['tower', 'crane'], symptomTerms: ['cable', 'fraying', 'hook'], contextTerms: [], keywordTerms: [], requireContext: false,
     });
   });
   it('uses ticket text only when neither type nor symptom is known', () => {
@@ -114,6 +114,11 @@ describe('keywords / sopQuery', () => {
     expect(terms).not.toContain('start');
     expect(sopQuery({ symptom: "won't start" }).symptomTerms).toEqual(terms);
   });
+  it('treats "won\'t start", "won’t start" and "wont start" as the same on tickets and pages', () => {
+    for (const t of ["Forklift won't start", 'Forklift won’t start', 'Forklift wont start']) expect(inferSymptom(t)).toBe('no-start');
+    expect(countHits("forklift won't start troubleshooting", 'wont start')).toBe(1);
+    expect(countHits('two batteries and one battery', 'battery')).toBe(2);
+  });
   it('keeps the ticket\'s other words as required context when only type or only symptom is known', () => {
     expect(sopQuery({ assetType: 'truck', text: 'Truck TRUCK-55 transmission slipping' })).toMatchObject({ symptomTerms: [], contextTerms: ['transmission', 'slipping'] });
     expect(sopQuery({ symptom: 'overheating', text: 'Crane CR-7 overheating on hot days' }).contextTerms).toEqual(['crane', 'days']);
@@ -121,6 +126,7 @@ describe('keywords / sopQuery', () => {
   });
   it('reduces plain plurals in free-text keywords', () => {
     expect(keywords('Rollers and tracks worn, chassis fine')).toEqual(['roller', 'track', 'worn', 'chassis', 'fine']);
+    expect(keywords('Batteries flat, series wiring')).toEqual(['battery', 'flat', 'series', 'wiring']);
   });
   it('does not crash on prototype property names', () => {
     for (const bad of ['constructor', '__proto__', 'toString']) {
@@ -182,6 +188,16 @@ describe('SOP scoring and ranking', () => {
     expect(scoreSop(truckBrakes, sopQuery({ assetType: 'truck', text: 'Truck transmission slipping' }))).toBe(0);
     expect(scoreSop(truckBrakes, sopQuery({ assetType: 'truck', text: 'Truck pads worn' }))).toBeGreaterThan(0);
     expect(scoreSop(truckBrakes, sopQuery({ assetType: 'truck' }))).toBeGreaterThan(0); // caller asked for the type only
+  });
+  it('a ticket that names only the equipment gets no procedure: any pick would be a guess', () => {
+    expect(scoreSop(forkliftSop, sopQuery({ assetType: 'forklift', text: 'Forklift ASSET-3 not working' }))).toBe(0);
+    expect(scoreSop(busSop, sopQuery({ symptom: 'no-start', text: "UNIT-9 won't start" }))).toBe(0);
+  });
+  it('finds the right procedure across apostrophes and plurals', () => {
+    const wont = { id: '9', title: "Forklift won't start troubleshooting", labels: [], body: '<ol><li>Check the battery</li></ol>' };
+    expect(scoreSop(wont, sopQuery({ assetType: 'forklift', symptom: 'no-start', text: "Forklift ASSET-5 won't start" }))).toBeGreaterThan(0);
+    const battery = { id: '10', title: 'Forklift battery replacement procedure', labels: [], body: '<ol><li>Disconnect</li></ol>' };
+    expect(scoreSop(battery, sopQuery({ assetType: 'forklift', text: 'Forklift ASSET-3 batteries not charging' }))).toBeGreaterThan(0);
   });
   it('with a known symptom but an unknown type, the same rule applies', () => {
     const busCooling = { id: '7', title: 'SOP: School bus cooling system overheating', labels: ['sop'], body: '<p>Check engine coolant</p>' };

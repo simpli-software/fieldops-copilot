@@ -220,6 +220,7 @@ Matching is deterministic. The app does not use an AI model.
   - it mentions the asset type, when the type is known;
   - it mentions the symptom, when the symptom is known;
   - when only one of the two is known, it also mentions another word from the ticket. A truck ticket about a slipping transmission is never answered with a truck brake procedure.
+  - a ticket that names only the equipment ("Forklift not working") gets no procedure, because any pick would be a guess.
 - **Repeat failure.** The asset is flagged when it has 2 or more tickets, including the current one, in the last 90 days.
 
 ## Permissions and data

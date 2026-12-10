@@ -66,12 +66,19 @@ export function isValidIssueKey(key) {
 // A term matches as a whole word, allowing plain inflections: leak, leaks, leaked, leaking.
 // It never matches inside a longer word, so "bus" does not hit "business".
 function termRegex(term, flags = '') {
-  return new RegExp(`(^|[^a-z0-9])${escapeRegex(term)}(?:s|es|ed|ing)?(?![a-z0-9])`, flags);
+  // "battery" also matches "batteries"; everything else takes the plain endings.
+  const body = /[^aeiou]y$/.test(term)
+    ? `${escapeRegex(term.slice(0, -1))}(?:y|ies|ied)`
+    : `${escapeRegex(term)}(?:s|es|ed|ing)?`;
+  return new RegExp(`(^|[^a-z0-9])${body}(?![a-z0-9])`, flags);
 }
+
+// Apostrophes are dropped on both sides, so "won't start" and "wont start" are the same.
+const noApostrophes = (v) => String(v ?? '').replace(/['\u2019]/g, '');
 
 /** How many times a term appears in lower-case text. */
 export function countHits(lowerText, term) {
-  return (String(lowerText ?? '').match(termRegex(term, 'g')) ?? []).length;
+  return (noApostrophes(lowerText).match(termRegex(noApostrophes(term), 'g')) ?? []).length;
 }
 
 function firstKeywordMatch(text, table) {
@@ -80,7 +87,7 @@ function firstKeywordMatch(text, table) {
   let best = null;
   for (const [name, words] of Object.entries(table)) {
     for (const w of words) {
-      const m = lower.match(termRegex(w));
+      const m = noApostrophes(lower).match(termRegex(noApostrophes(w)));
       if (m && (best === null || m.index < best.index)) best = { name, index: m.index };
     }
   }
@@ -124,15 +131,20 @@ const STOPWORDS = new Set([
   'urgent', 'were', 'when', 'will', 'with', 'working', 'yesterday',
 ]);
 
-const clean = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9 -]/g, ' ').replace(/\s+/g, ' ').trim();
+const clean = (v) => noApostrophes(v).toLowerCase().replace(/[^a-z0-9 -]/g, ' ').replace(/\s+/g, ' ').trim();
 
 /** Significant words from free text: no asset tags, issue keys, numbers, short or filler words. */
 export function keywords(text, max = 6) {
   const out = [];
   const stripped = String(text ?? '').replace(new RegExp(ASSET_RE.source, 'gi'), ' ').replace(/\b[A-Z][A-Z0-9_]+-\d+\b/g, ' ');
   for (const raw of clean(stripped).split(/[ -]+/)) {
-    // Plain plurals are reduced ("brakes" -> "brake") so they match either form on a page.
-    const w = /[^sui]s$/.test(raw) && raw.length > 4 ? raw.slice(0, -1) : raw;
+    // Plain plurals are reduced ("brakes" -> "brake", "batteries" -> "battery") so they match
+    // either form on a page.
+    let w = raw;
+    if (raw.length > 4 && !['series', 'species'].includes(raw)) {
+      if (/[^aeiou]ies$/.test(raw)) w = `${raw.slice(0, -3)}y`;
+      else if (/[^sui]s$/.test(raw)) w = raw.slice(0, -1);
+    }
     if (w.length >= 4 && !/^\d+$/.test(w) && !STOPWORDS.has(w) && !out.includes(w)) out.push(w);
     if (out.length >= max) break;
   }
@@ -142,7 +154,7 @@ export function keywords(text, max = 6) {
 // Words a procedure must contain for a symptom, where the canonical name is too loose.
 // "start" alone appears in almost every procedure, so no-start needs the whole phrase.
 const SYMPTOM_SOP_TERMS = {
-  'no-start': ['no start', 'no-start', 'not start', 'fails to start', 'cranks'],
+  'no-start': ['no start', 'no-start', 'not start', 'wont start', 'fails to start', 'cranks'],
 };
 
 /**
@@ -151,7 +163,8 @@ const SYMPTOM_SOP_TERMS = {
  *   significant words of the input, so any industry's wording works.
  * - contextTerms: when only one of type and symptom is known, the rest of the ticket's own
  *   words. The page must mention at least one, so "truck transmission slipping" is never
- *   answered with a truck brake procedure.
+ *   answered with a truck brake procedure. If the ticket has no other words ("Forklift not
+ *   working"), requireContext stays set and nothing is offered: any pick would be a guess.
  * - keywordTerms: when neither is known; taken from the ticket text.
  */
 export function sopQuery({ assetType, symptom, text } = {}) {
@@ -164,7 +177,7 @@ export function sopQuery({ assetType, symptom, text } = {}) {
     ? SYMPTOM_SOP_TERMS[symKey] ?? [symKey.replace(/-/g, ' '), ...SYMPTOMS[symKey].slice(0, 2)]
     : keywords(symptom, 4);
   const uniq = (arr) => [...new Set(arr.map(clean).filter((t) => t.length >= 3))];
-  const q = { typeTerms: uniq(typeTerms), symptomTerms: uniq(symptomTerms), contextTerms: [], keywordTerms: [] };
+  const q = { typeTerms: uniq(typeTerms), symptomTerms: uniq(symptomTerms), contextTerms: [], keywordTerms: [], requireContext: false };
 
   // The ticket's words that the type and symptom terms do not already cover.
   const known = [...q.typeTerms, ...q.symptomTerms, ...(typeKey ? ASSET_TYPES[typeKey] : []), ...(symKey ? SYMPTOMS[symKey] : [])];
@@ -172,7 +185,10 @@ export function sopQuery({ assetType, symptom, text } = {}) {
   const haveType = q.typeTerms.length > 0;
   const haveSymptom = q.symptomTerms.length > 0;
   if (!haveType && !haveSymptom) q.keywordTerms = rest;
-  else if (haveType !== haveSymptom) q.contextTerms = rest;
+  else if (haveType !== haveSymptom && String(text ?? '').trim()) {
+    q.contextTerms = rest;
+    q.requireContext = true;
+  }
   return q;
 }
 
@@ -220,7 +236,8 @@ function groupScore(page, terms) {
  * - the page must look like a procedure (label or title);
  * - when the asset type is known, the page must mention it;
  * - when the symptom is known, the page must mention it;
- * - when only one of the two is known, the page must also mention one of the ticket's other words;
+ * - when a ticket gives only one of the two, the page must also mention one of the ticket's
+ *   other words, and a ticket with no other words gets nothing;
  * - with only free-text keywords, it needs a title hit or two different keywords.
  */
 export function scoreSop(page, query) {
@@ -236,7 +253,7 @@ export function scoreSop(page, query) {
   const kw = groupScore(p, query.keywordTerms);
   if (query.typeTerms.length && type.score === 0) return 0;
   if (query.symptomTerms.length && symptom.score === 0) return 0;
-  if (query.contextTerms.length && context.score === 0) return 0;
+  if (query.requireContext && context.score === 0) return 0;
   if (query.keywordTerms.length && !(kw.titleHit || kw.distinct >= 2)) return 0;
   return type.score + symptom.score + context.score + kw.score;
 }
