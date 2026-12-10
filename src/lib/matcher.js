@@ -66,9 +66,9 @@ export function isValidIssueKey(key) {
 // A term matches as a whole word, allowing plain inflections: leak, leaks, leaked, leaking.
 // It never matches inside a longer word, so "bus" does not hit "business".
 function termRegex(term, flags = '') {
-  // "battery" also matches "batteries"; everything else takes the plain endings.
+  // "battery" also matches "batteries", "carry" matches "carrying"; everything else takes the plain endings.
   const body = /[^aeiou]y$/.test(term)
-    ? `${escapeRegex(term.slice(0, -1))}(?:y|ies|ied)`
+    ? `${escapeRegex(term.slice(0, -1))}(?:y|ies|ied|ying)`
     : `${escapeRegex(term)}(?:s|es|ed|ing)?`;
   return new RegExp(`(^|[^a-z0-9])${body}(?![a-z0-9])`, flags);
 }

@@ -118,6 +118,7 @@ describe('keywords / sopQuery', () => {
     for (const t of ["Forklift won't start", 'Forklift won’t start', 'Forklift wont start']) expect(inferSymptom(t)).toBe('no-start');
     expect(countHits("forklift won't start troubleshooting", 'wont start')).toBe(1);
     expect(countHits('two batteries and one battery', 'battery')).toBe(2);
+    expect(countHits('carrying, carried, carries', 'carry')).toBe(3);
   });
   it('keeps the ticket\'s other words as required context when only type or only symptom is known', () => {
     expect(sopQuery({ assetType: 'truck', text: 'Truck TRUCK-55 transmission slipping' })).toMatchObject({ symptomTerms: [], contextTerms: ['transmission', 'slipping'] });
