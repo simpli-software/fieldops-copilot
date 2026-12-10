@@ -1,0 +1,29 @@
+{
+  "name": "fieldops-copilot",
+  "version": "0.1.0",
+  "description": "FieldOps Copilot: Forge app for fleet, trades and field equipment maintenance in Jira/JSM, with a Rovo MCP server.",
+  "scripts": {
+    "test": "vitest run --reporter=dot",
+    "lint:forge": "node scripts/lint-offline.mjs",
+    "lint:forge:full": "forge lint",
+    "gate": "npm test && npm run lint:forge"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@forge/cli": "^16.1.0",
+    "vitest": "^5.1.2",
+    "yaml": "^2.9.1"
+  },
+  "dependencies": {
+    "@forge/api": "^8.6.0",
+    "@forge/bridge": "^7.5.0",
+    "@forge/kvs": "^2.1.4",
+    "@forge/react": "^12.6.1",
+    "@forge/resolver": "^2.0.2",
+    "react": "^18.3.1"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  }
+}
