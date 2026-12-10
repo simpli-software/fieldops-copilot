@@ -1,2 +1,267 @@
-# fieldops-copilot
-FieldOps Copilot: Atlassian Forge app for fleet, trades and field equipment maintenance in Jira/JSM, with a Rovo MCP server and Claude Code skill (Codegeist 2026)
+# FieldOps Copilot
+
+FieldOps Copilot is a Forge app for Jira and Jira Service Management (JSM). It helps teams that maintain fleets, trades work and field equipment. On a breakdown ticket, it shows the asset's past tickets, flags repeat failures, finds the matching Confluence repair procedure (SOP), and records a technician's diagnostic sign-off on the ticket. The same three actions are also exposed to Claude Code through a Rovo MCP server.
+
+It is for maintenance supervisors, technicians and dispatchers who work asset breakdown tickets in Jira or JSM and keep their repair procedures in Confluence.
+
+Built for Codegeist 2026. Entered in Apps for Specialized Industries, and also in Best App with Atlassian MCP. Licence: MIT.
+
+## What it does
+
+### Issue panel
+
+The panel (`jira:issuePanel`, key `fieldops-panel`) appears on Jira and JSM issues. It reads the asset ID from the summary and description. Examples are ASSET-402, UNIT-12, BUS-7, GEN-3 and TRUCK-55. If no asset ID is found, type one and click Load. To switch to another asset, click Change.
+
+The panel has three cards.
+
+1. **Asset history.** Shows the last 3 past tickets for the asset, and the last technician note. If the asset has 2 or more tickets in the last 90 days (counting the current one), a repeat-failure alert shows.
+2. **Repair SOP.** Shows the matching Confluence SOP. Safety items come first. Steps are checkboxes. Ticks are saved per issue in Forge storage.
+3. **Sign-off.** Tick the parts from the SOP, add other parts, and type the technician's name. One button posts a structured compliance comment on the ticket. The comment has the technician's name, the UTC time, an @mention of the user who submitted it, the asset, the procedure, the completed steps and the parts needed.
+
+### MCP server
+
+The Rovo MCP module (`rovo:mcp`, key `fieldops-mcp`, named "FieldOps Copilot MCP") exposes three actions.
+
+- `get-asset-history` (GET): past breakdown tickets for an asset, the repeat-failure count for the last 90 days, and the last technician note.
+- `find-repair-sop` (GET): searches Confluence for the procedure that matches an asset type and symptom. Returns steps, the safety checklist and part numbers.
+- `log-diagnostic-signoff` (CREATE): records a sign-off with the completed steps and parts needed, and posts the compliance comment on the issue.
+
+Panel calls run as the signed-in user, so a user sees only what Jira lets them see. The MCP actions run as the app, not as the user. External MCP clients hit a known asUser consent issue, so the app uses asApp for these actions. Access to the tools is therefore controlled by the site admin, who turns the tools on for the installation (see [Enable the MCP server](#enable-the-mcp-server)). Only the three tools above are exposed.
+
+## Requirements
+
+- Node.js 22 or later (`engines` in `package.json`).
+- Forge CLI 13.3.0 or later. The repo pins `@forge/cli` 16.1.0 as a dev dependency. A global install also works: `npm install -g @forge/cli@latest`.
+- An Atlassian Cloud site with Jira (or JSM) and Confluence.
+- An Atlassian API token for `forge login`.
+
+## Install and deploy
+
+Run these from the project root, in this order. Each command is shown on its own.
+
+Install dependencies:
+
+```bash
+npm install
+```
+
+Log in to Forge with an Atlassian API token:
+
+```bash
+forge login
+```
+
+Replace the placeholder `app.id` in `manifest.yml` with your own app ID:
+
+```bash
+forge register
+```
+
+Run the unit tests and the offline lint:
+
+```bash
+npm run gate
+```
+
+Run the full Forge lint (needs login):
+
+```bash
+forge lint
+```
+
+Deploy to the development environment:
+
+```bash
+forge deploy -e development
+```
+
+Install the Jira part on your site:
+
+```bash
+forge install --site <your-site>.atlassian.net --product jira -e development
+```
+
+Install the Confluence part on your site. This is needed for SOP search:
+
+```bash
+forge install --site <your-site>.atlassian.net --product confluence -e development
+```
+
+For production, deploy and install in the same way:
+
+```bash
+forge deploy -e production
+```
+
+```bash
+forge install --site <your-site>.atlassian.net --product jira -e production
+```
+
+```bash
+forge install --site <your-site>.atlassian.net --product confluence -e production
+```
+
+## Enable the MCP server
+
+A site admin must turn the tools on. External MCP access for Forge apps is in Preview and is off by default.
+
+1. Open Atlassian Administration.
+2. Go to Apps > Sites > your site > Connected apps > FieldOps Copilot > Tools.
+3. Turn on the three tools: `get-asset-history`, `find-repair-sop` and `log-diagnostic-signoff`.
+
+**Known issue.** If enabling tools fails with "not allowed to expose its tools" while the app is installed in both Jira and Confluence, try one of these:
+
+- Turn the tools off, then on again.
+- Enable the tools while only the Jira install exists, and add Confluence afterwards.
+
+## Use it from Claude Code
+
+Add the MCP server. Replace `<appId>` with the UUID at the end of `app.id` in `manifest.yml`. The `app.id` looks like `ari:cloud:ecosystem::app/<appId>`.
+
+```bash
+claude mcp add --transport http fieldops https://mcp.atlassian.com/forge/<appId>
+```
+
+In Claude Code, run `/mcp`, pick `fieldops`, and finish the Atlassian OAuth sign-in. Choose your site.
+
+Install the skill. It applies to all projects:
+
+```bash
+mkdir -p ~/.claude/skills/fieldops-triage
+```
+
+```bash
+cp SKILL.md ~/.claude/skills/fieldops-triage/SKILL.md
+```
+
+Then run the skill on a ticket. The key below is an example:
+
+```text
+/fieldops-triage FLEET-42
+```
+
+The skill needs a Jira or Atlassian MCP server, for example the Atlassian Rovo MCP server, so it can read the ticket. You can also paste the issue text instead. FieldOps Copilot does not expose a "read issue" tool.
+
+The skill reads the ticket, checks the asset history, and finds the SOP. It asks for confirmation before it writes anything to the ticket.
+
+## For Codegeist judges
+
+1. Use an Atlassian Cloud site that has Jira (or JSM) and Confluence.
+2. Deploy to production first: `forge deploy -e production`.
+3. In the Forge developer console (developer.atlassian.com/console/myapps), open the app. Go to Distribution, set sharing to enabled, fill the required fields, save, and copy the installation link. The link installs the production environment.
+4. Install the app on your site from that link.
+5. Load the demo data. See [Demo data](#demo-data).
+
+Installation link: <paste from Distribution page>
+
+## Demo data
+
+`scripts/seed-demo.mjs` creates the demo tickets and SOP pages. It is safe to run more than once. It skips any item whose summary or title already exists. The tickets are labelled `fieldops-demo`.
+
+Set these environment variables first:
+
+```bash
+export ATLASSIAN_SITE=your-site.atlassian.net
+export ATLASSIAN_EMAIL=<your Atlassian account email>
+export ATLASSIAN_API_TOKEN=<your API token>
+export JIRA_PROJECT_KEY=FLEET
+export JIRA_ISSUE_TYPE=Task
+export CONFLUENCE_SPACE_KEY=OPS
+```
+
+`JIRA_ISSUE_TYPE` is optional and defaults to `Task`. For a JSM project, use a request issue type from that project. Create an API token at https://id.atlassian.com/manage-profile/security/api-tokens.
+
+Check the plan first. This makes no calls to Atlassian:
+
+```bash
+node scripts/seed-demo.mjs --dry-run
+```
+
+Seed the demo:
+
+```bash
+node scripts/seed-demo.mjs
+```
+
+The seed creates these items.
+
+- Tickets:
+  - "ASSET-402 forklift mast drift and slow lift", with a technician comment.
+  - "ASSET-402 hydraulic fluid puddle under forklift", with a technician comment.
+  - "Forklift ASSET-402 hydraulic leak at mast cylinder". This is the main demo ticket.
+  - "School bus UNIT-12 overheating on morning route".
+- Confluence pages:
+  - "SOP: Forklift hydraulic leak repair". It has 3 safety items, 5 steps and the parts HC-4471-K and HO-AW32-5G.
+  - "SOP: School bus cooling system overheating". It has the parts TS-195-BUS and FB-8PK-1540.
+
+The seed prints the keys of the forklift and bus tickets. Confluence search indexing can take a minute before the SOPs show in the panel.
+
+## How matching works
+
+Matching is deterministic. The app does not use an AI model.
+
+- **Asset ID.** A regular expression reads the asset tag from the summary and description.
+- **Asset type and symptom.** Keywords in the text give the asset type (for example forklift or bus) and the symptom (for example overheating or leak).
+- **History.** A JQL text search in Jira finds every ticket that mentions the asset ID. The current issue is left out of the past-ticket list but counts toward the repeat-failure total.
+- **Repair SOP.** A CQL search in Confluence finds candidate pages. The app then scores each page locally:
+  - a title hit scores 5,
+  - a label hit scores 4,
+  - body hits score up to 3 for each search term,
+  - SOP pages get +3.
+- **Repeat failure.** The asset is flagged when it has 2 or more tickets, including the current one, in the last 90 days.
+
+## Permissions and data
+
+| Scope | Why the app needs it |
+|---|---|
+| `read:jira-work` | Read issues, comments and asset history. |
+| `write:jira-work` | Post the sign-off comment on the issue. |
+| `read:confluence-content.summary` | Use the Confluence content search endpoint. |
+| `read:confluence-content.all` | Read SOP page bodies for the steps, safety items and part numbers. |
+| `search:confluence` | Run CQL searches to find SOP pages. |
+| `storage:app` | Save checklist ticks and sign-off records in Forge storage. |
+
+What is stored, per issue, in Forge storage:
+
+- the checklist ticks,
+- the last 20 sign-offs.
+
+The app has no external egress. It calls Jira, Confluence and Forge storage only.
+
+## Development
+
+Project layout:
+
+- `manifest.yml`: modules, MCP tools, actions, scopes.
+- `src/frontend/index.jsx`: panel UI (UI Kit).
+- `src/resolvers/index.js`: panel resolver.
+- `src/mcp/actions.js`: MCP action handlers.
+- `src/lib/matcher.js`: deterministic matching.
+- `src/lib/service.js`: shared Jira, Confluence and storage logic.
+- `src/lib/signoff.js`: builds the sign-off comment.
+- `scripts/seed-demo.mjs`, `scripts/demo-data.mjs`: demo seed.
+- `scripts/lint-offline.mjs`: offline manifest lint, run by `npm run gate`.
+- `test/`: vitest tests for the matcher, the service, a panel render smoke test and the demo data checks.
+- `SKILL.md`: the Claude Code skill.
+
+Run the tests:
+
+```bash
+npm test
+```
+
+Run the local gate (tests and offline lint):
+
+```bash
+npm run gate
+```
+
+Run the full Forge lint (needs login):
+
+```bash
+npm run lint:forge:full
+```
+
+## Licence
+
+MIT.
