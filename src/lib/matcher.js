@@ -29,13 +29,13 @@ export const ASSET_TYPES = {
 
 // Symptoms: canonical name -> keywords. Order matters: first match wins on ties.
 export const SYMPTOMS = {
-  overheating: ['overheat', 'overheating', 'running hot', 'high temp', 'coolant temp'],
+  overheating: ['overheat', 'running hot', 'runs hot', 'high temp', 'coolant temp'],
   'no-start': ["won't start", 'wont start', 'no start', 'no-start', 'fails to start', 'cranks but', 'dead battery'],
-  leak: ['leak', 'leaking', 'drip', 'puddle'],
+  leak: ['leak', 'leakage', 'drip', 'puddle', 'seep'],
   brakes: ['brake', 'brakes', 'air pressure low', 'abs'],
   hydraulics: ['hydraulic', 'mast drift', 'slow lift', 'lift chain'],
   electrical: ['electrical', 'fuse', 'wiring', 'short', 'no power', 'breaker'],
-  vibration: ['vibration', 'vibrating', 'shaking', 'wobble'],
+  vibration: ['vibration', 'vibrate', 'vibrating', 'shaking', 'wobble'],
   noise: ['noise', 'grinding', 'squeal', 'knocking', 'rattle'],
   'fault-code': ['fault code', 'dtc', 'check engine', 'error code', 'alarm code'],
   'low-output': ['low pressure', 'not cooling', 'not heating', 'low output', 'weak'],
@@ -63,14 +63,24 @@ export function isValidIssueKey(key) {
   return typeof key === 'string' && ISSUE_KEY_RE.test(key);
 }
 
+// A term matches as a whole word, allowing plain inflections: leak, leaks, leaked, leaking.
+// It never matches inside a longer word, so "bus" does not hit "business".
+function termRegex(term, flags = '') {
+  return new RegExp(`(^|[^a-z0-9])${escapeRegex(term)}(?:s|es|ed|ing)?(?![a-z0-9])`, flags);
+}
+
+/** How many times a term appears in lower-case text. */
+export function countHits(lowerText, term) {
+  return (String(lowerText ?? '').match(termRegex(term, 'g')) ?? []).length;
+}
+
 function firstKeywordMatch(text, table) {
   if (typeof text !== 'string' || !text) return null;
   const lower = text.toLowerCase();
   let best = null;
   for (const [name, words] of Object.entries(table)) {
     for (const w of words) {
-      const re = new RegExp(`(^|[^a-z])${escapeRegex(w)}([^a-z]|$)`);
-      const m = lower.match(re);
+      const m = lower.match(termRegex(w));
       if (m && (best === null || m.index < best.index)) best = { name, index: m.index };
     }
   }
@@ -97,59 +107,122 @@ function escapeRegex(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** JQL that finds every ticket mentioning the asset. Asset ID must already be normalised. */
+/**
+ * JQL that finds tickets about the asset: the tag must be in the summary or description.
+ * A passing mention in a comment on another asset's ticket does not count as a failure.
+ */
 export function buildAssetJql(assetId) {
   const id = normaliseAssetId(assetId);
   if (!id) throw new Error('Invalid asset ID');
-  return `text ~ "\\"${id}\\"" ORDER BY created DESC`;
+  return `(summary ~ "\\"${id}\\"" OR description ~ "\\"${id}\\"") ORDER BY created DESC`;
 }
 
-/** Search terms for an asset type + symptom: canonical names plus their keywords, safe for CQL. */
-export function sopSearchTerms(assetType, symptom) {
-  const terms = new Set();
-  const add = (v) => {
-    const clean = String(v ?? '').toLowerCase().replace(/[^a-z0-9 -]/g, ' ').replace(/\s+/g, ' ').trim();
-    if (clean.length >= 3) terms.add(clean);
-  };
-  const typeKey = inferAssetType(assetType) ?? assetType;
-  const symKey = inferSymptom(symptom) ?? symptom;
-  add(typeKey);
-  (Object.hasOwn(ASSET_TYPES, typeKey) ? ASSET_TYPES[typeKey] : []).slice(0, 2).forEach(add);
-  add(symKey === 'no-start' ? 'start' : symKey);
-  (Object.hasOwn(SYMPTOMS, symKey) ? SYMPTOMS[symKey] : []).slice(0, 2).forEach(add);
-  return [...terms].slice(0, 8);
-}
+const STOPWORDS = new Set([
+  'about', 'after', 'again', 'asset', 'been', 'before', 'broken', 'customer', 'down', 'driver', 'during', 'from', 'have', 'help',
+  'into', 'issue', 'morning', 'near', 'need', 'needs', 'night', 'operator', 'over', 'please', 'problem', 'report',
+  'reported', 'reports', 'route', 'shift', 'that', 'their', 'then', 'there', 'this', 'today', 'under', 'unit',
+  'urgent', 'were', 'when', 'will', 'with', 'working', 'yesterday',
+]);
 
-/** CQL that pulls candidate SOP pages. Ranking happens locally in rankSops. */
-export function buildSopCql(assetType, symptom) {
-  const terms = sopSearchTerms(assetType, symptom);
-  if (terms.length === 0) throw new Error('assetType or symptom is required');
-  const clauses = terms.map((t) => `text ~ "${t}"`).join(' OR ');
-  return `type = page AND (${clauses})`;
+const clean = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9 -]/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** Significant words from free text: no asset tags, issue keys, numbers, short or filler words. */
+export function keywords(text, max = 6) {
+  const out = [];
+  const stripped = String(text ?? '').replace(new RegExp(ASSET_RE.source, 'gi'), ' ').replace(/\b[A-Z][A-Z0-9_]+-\d+\b/g, ' ');
+  for (const w of clean(stripped).split(/[ -]+/)) {
+    if (w.length >= 4 && !/^\d+$/.test(w) && !STOPWORDS.has(w) && !out.includes(w)) out.push(w);
+    if (out.length >= max) break;
+  }
+  return out;
 }
 
 /**
- * Deterministic SOP score. Title hits count 5, label hits 4, body hits 1 (capped at 3 per term).
- * Pages labelled "sop" or with SOP/manual/procedure in the title get +3.
+ * What to look for in a procedure page.
+ * - typeTerms / symptomTerms: from the known tables when the input matches one, otherwise the
+ *   significant words of the input, so any industry's wording works.
+ * - keywordTerms: only when neither type nor symptom is known; taken from the ticket text.
  */
-export function scoreSop(page, assetType, symptom) {
-  const title = (page.title ?? '').toLowerCase();
-  const body = htmlToText(page.body ?? '').toLowerCase();
-  const labels = (page.labels ?? []).map((l) => String(l).toLowerCase());
-  let score = 0;
-  for (const term of sopSearchTerms(assetType, symptom)) {
-    if (title.includes(term)) score += 5;
-    if (labels.some((l) => l.includes(term.replace(/ /g, '-')))) score += 4;
-    const hits = body.split(term).length - 1;
-    score += Math.min(hits, 3);
-  }
-  if (labels.includes('sop') || /\b(sop|manual|procedure)\b/.test(title)) score += 3;
-  return score;
+export function sopQuery({ assetType, symptom, text } = {}) {
+  // Accept a canonical name ("fault-code") as well as free text ("check engine light").
+  const canon = (table, v) => (typeof v === 'string' && Object.hasOwn(table, v.trim().toLowerCase()) ? v.trim().toLowerCase() : null);
+  const typeKey = canon(ASSET_TYPES, assetType) ?? inferAssetType(assetType);
+  const symKey = canon(SYMPTOMS, symptom) ?? inferSymptom(symptom);
+  const typeTerms = typeKey ? [typeKey, ...ASSET_TYPES[typeKey].slice(0, 2)] : keywords(assetType, 3);
+  const symptomTerms = symKey
+    ? [symKey === 'no-start' ? 'start' : symKey.replace(/-/g, ' '), ...SYMPTOMS[symKey].slice(0, 2)]
+    : keywords(symptom, 4);
+  const uniq = (arr) => [...new Set(arr.map(clean).filter((t) => t.length >= 3))];
+  const q = { typeTerms: uniq(typeTerms), symptomTerms: uniq(symptomTerms), keywordTerms: [] };
+  if (q.typeTerms.length === 0 && q.symptomTerms.length === 0) q.keywordTerms = keywords(text, 6);
+  return q;
 }
 
-export function rankSops(pages, assetType, symptom, limit = 3) {
+export const PROCEDURE_LABELS = ['sop', 'procedure', 'runbook', 'manual', 'checklist', 'maintenance', 'repair', 'work-instruction', 'troubleshooting'];
+const PROCEDURE_TITLE_WORDS = ['sop', 'procedure', 'runbook', 'manual', 'checklist', 'maintenance', 'repair', 'troubleshooting'];
+const PROCEDURE_TITLE_RE = /\b(sop|procedures?|runbook|manual|checklist|maintenance|repair|work instructions?|troubleshooting)\b/i;
+
+/** Only pages that look like procedures can be offered as a repair SOP. */
+export function isProcedurePage(page) {
+  const labels = (page.labels ?? []).map((l) => String(l).toLowerCase());
+  return labels.some((l) => PROCEDURE_LABELS.includes(l)) || PROCEDURE_TITLE_RE.test(page.title ?? '');
+}
+
+/** CQL that pulls candidate procedure pages. Final filtering and ranking happen locally. */
+export function buildSopCql(query) {
+  const terms = [...query.typeTerms, ...query.symptomTerms, ...query.keywordTerms].slice(0, 12);
+  if (terms.length === 0) throw new Error('Nothing to search for');
+  const looksLikeProcedure = [
+    `label in (${PROCEDURE_LABELS.map((l) => `"${l}"`).join(', ')})`,
+    ...PROCEDURE_TITLE_WORDS.map((w) => `title ~ "${w}"`),
+  ].join(' OR ');
+  return `type = page AND (${looksLikeProcedure}) AND (${terms.map((t) => `text ~ "${t}"`).join(' OR ')})`;
+}
+
+function groupScore(page, terms) {
+  let score = 0;
+  let distinct = 0;
+  let titleHit = false;
+  for (const term of terms) {
+    const inTitle = countHits(page.title, term) > 0;
+    const inLabel = page.labels.some((l) => l === term.replace(/ /g, '-') || countHits(l.replace(/-/g, ' '), term) > 0);
+    const inBody = Math.min(countHits(page.body, term), 3);
+    const s = (inTitle ? 5 : 0) + (inLabel ? 4 : 0) + inBody;
+    if (s > 0) distinct += 1;
+    if (inTitle) titleHit = true;
+    score += s;
+  }
+  return { score, distinct, titleHit };
+}
+
+/**
+ * Deterministic relevance score; 0 means "do not offer this page".
+ * Per term: title hit 5, label hit 4, body hits 1 each (max 3).
+ * A wrong procedure is worse than none, so:
+ * - the page must look like a procedure (label or title);
+ * - when the asset type is known, the page must mention it;
+ * - when the symptom is known, the page must mention it;
+ * - with only free-text keywords, it needs a title hit or two different keywords.
+ */
+export function scoreSop(page, query) {
+  if (!isProcedurePage(page)) return 0;
+  const p = {
+    title: (page.title ?? '').toLowerCase(),
+    body: htmlToText(page.body ?? '').toLowerCase(),
+    labels: (page.labels ?? []).map((l) => String(l).toLowerCase()),
+  };
+  const type = groupScore(p, query.typeTerms);
+  const symptom = groupScore(p, query.symptomTerms);
+  const kw = groupScore(p, query.keywordTerms);
+  if (query.typeTerms.length && type.score === 0) return 0;
+  if (query.symptomTerms.length && symptom.score === 0) return 0;
+  if (query.keywordTerms.length && !(kw.titleHit || kw.distinct >= 2)) return 0;
+  return type.score + symptom.score + kw.score;
+}
+
+export function rankSops(pages, query, limit = 3) {
   return pages
-    .map((p) => ({ ...p, score: scoreSop(p, assetType, symptom) }))
+    .map((p) => ({ ...p, score: scoreSop(p, query) }))
     .filter((p) => p.score > 0)
     .sort((a, b) => b.score - a.score || String(a.title).localeCompare(String(b.title)) || String(a.id).localeCompare(String(b.id)))
     .slice(0, limit);

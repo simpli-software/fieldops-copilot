@@ -67,7 +67,7 @@ describe('issue panel', () => {
     expect(out).toContain('Repeat failure');
     expect(out).toContain('Lockout the key switch');
     expect(out).toContain('HC-4471-K');
-    expect(invoke).toHaveBeenCalledWith('findRepairSop', { assetType: 'forklift', symptom: 'hydraulics' });
+    expect(invoke).toHaveBeenCalledWith('findRepairSop', { assetType: 'forklift', symptom: 'hydraulics', text: 'Forklift ASSET-402 leak' });
   });
 
   it('persists ticks and signs off with the ticked steps and parts', async () => {
@@ -100,6 +100,7 @@ describe('issue panel', () => {
     fakeResolver({ getContext: () => ({ issueKey: 'FLEET-9', summary: 'Leak', assetId: null, assetType: null, symptom: 'leak' }) });
     const root = await mount();
     expect(texts(root)).toContain('No asset tag found');
+    expect(invoke).toHaveBeenCalledWith('findRepairSop', { assetType: '', symptom: 'leak', text: 'Leak' });
     expect(invoke).not.toHaveBeenCalledWith('getAssetHistory', expect.anything());
     const field = byType(root, 'Textfield').find((t) => t.props.name === 'assetId');
     await act(async () => field.props.onChange({ target: { value: 'UNIT-12' } }));

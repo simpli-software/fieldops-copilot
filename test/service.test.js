@@ -69,6 +69,47 @@ describe('getIssueContext', () => {
   });
 });
 
+describe('getIssueContext as the app', () => {
+  const issues = { 'FLEET-9': { id: '10042', key: 'FLEET-9', fields: { summary: 'Forklift ASSET-402 hydraulic leak', description: null } } };
+  it('returns the ticket only when the caller can browse it', async () => {
+    const ok1 = make({ requestJira: jiraSite({ issues, browse: ['10042'] }), actor: { accountId: CALLER } });
+    await expect(ok1.svc.getIssueContext('FLEET-9')).resolves.toMatchObject({ issueKey: 'FLEET-9', assetId: 'ASSET-402' });
+    const denied = make({ requestJira: jiraSite({ issues, browse: [] }), actor: { accountId: CALLER } });
+    await expect(denied.svc.getIssueContext('FLEET-9')).rejects.toThrow('Issue not found, or you do not have permission to view it');
+    const missing = make({ requestJira: jiraSite({ issues: {} }), actor: { accountId: CALLER } });
+    await expect(missing.svc.getIssueContext('NOPE-1')).rejects.toThrow('Issue not found, or you do not have permission to view it');
+  });
+});
+
+describe('triageTicket', () => {
+  const issue = (summary) => ({ 'FLEET-9': { id: '9', key: 'FLEET-9', fields: { summary, description: null } } });
+  it('returns the ticket, history and best procedure in one call', async () => {
+    const requestJira = jiraSite({ issues: issue('Forklift ASSET-402 hydraulic leak'), search: searchHits.slice(0, 2) });
+    const requestConfluence = vi.fn(async () => ok({ ...confluenceResults, results: confluenceResults.results.slice(0, 2) }));
+    const { svc } = make({ requestJira, requestConfluence });
+    const t = await svc.triageTicket({ issueKey: 'FLEET-9' });
+    expect(t.issue).toEqual({ key: 'FLEET-9', summary: 'Forklift ASSET-402 hydraulic leak', description: '' });
+    expect(t.asset).toEqual({ id: 'ASSET-402', type: 'forklift', symptom: 'hydraulics' });
+    expect(t.history).toMatchObject({ repeatFailure: true, failuresInWindow: 2 });
+    expect(t.procedure).toMatchObject({ id: '1', parts: ['HC-4471-K'] });
+    expect(t.otherProcedures).toEqual([]);
+  });
+  it('copes with a ticket that has no asset tag and nothing searchable', async () => {
+    const requestConfluence = vi.fn();
+    const { svc } = make({ requestJira: jiraSite({ issues: issue('Help please, urgent') }), requestConfluence });
+    const t = await svc.triageTicket({ issueKey: 'FLEET-9' });
+    expect(t).toMatchObject({ asset: { id: null, type: null, symptom: null }, history: null, procedure: null });
+    expect(requestConfluence).not.toHaveBeenCalled();
+  });
+  it('searches procedures on the ticket\'s own words for an unknown industry', async () => {
+    const requestConfluence = vi.fn(async () => ok({ results: [{ id: '5', title: 'Conveyor belt slip procedure', body: { storage: { value: '<ol><li>Check belt tension</li></ol>' } } }] }));
+    const { svc } = make({ requestJira: jiraSite({ issues: issue('Conveyor belt slipping at packing line') }), requestConfluence });
+    const t = await svc.triageTicket({ issueKey: 'FLEET-9' });
+    expect(decodeURIComponent(requestConfluence.mock.calls[0][0])).toContain('text ~ "conveyor"');
+    expect(t.procedure).toMatchObject({ id: '5', title: 'Conveyor belt slip procedure' });
+  });
+});
+
 const searchHits = [
   { id: '7', key: 'FLEET-7', fields: { summary: 's', status: { name: 'Done' }, created: '2026-11-20T09:00:00Z', comment: { comments: [
     { author: { displayName: 'Ana' }, created: '2026-11-21T08:00:00Z', body: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Seal replaced' }] }] } },
@@ -86,7 +127,7 @@ describe('getAssetHistory', () => {
     requestJira.mockResolvedValue(ok({ issues: searchHits.slice(0, 2) }));
     const h = await svc.getAssetHistory({ assetId: 'asset-402', currentKey: 'FLEET-9' });
     const body = JSON.parse(requestJira.mock.calls[0][1].body);
-    expect(body.jql).toBe('text ~ "\\"ASSET-402\\"" ORDER BY created DESC');
+    expect(body.jql).toBe('(summary ~ "\\"ASSET-402\\"" OR description ~ "\\"ASSET-402\\"") ORDER BY created DESC');
     expect(h).toMatchObject({ assetId: 'ASSET-402', failuresInWindow: 2, repeatFailure: true, truncated: false });
     expect(h.lastTechnicianNote.text).toBe('Seal replaced');
     expect(JSON.stringify(h)).not.toContain('restricted note');

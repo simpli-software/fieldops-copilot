@@ -2,7 +2,7 @@
 // - Panel: asUser(), so users only see what Jira and Confluence already let them see.
 // - MCP: asApp() (remote MCP clients cannot complete asUser consent), with the calling user
 //   passed as `actor` so the service checks that user's permissions itself.
-import api, { route } from '@forge/api';
+import api, { __getRuntime, route } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';
 import { createService } from './service.js';
 
@@ -25,6 +25,23 @@ export const storage = {
     return out;
   },
 };
+
+/**
+ * Account id of the user who invoked this function, from the Forge invocation itself:
+ * the handler's context.principal, or the runtime record that @forge/api's authorize() uses.
+ * Returns null when there is no user (for example an automation-triggered call).
+ */
+export function invokerAccountId(context) {
+  let id = context?.principal?.accountId;
+  if (!id) {
+    try {
+      id = __getRuntime().aaid;
+    } catch {
+      id = null;
+    }
+  }
+  return typeof id === 'string' && id ? id : null;
+}
 
 export function serviceAsUser() {
   const client = api.asUser();

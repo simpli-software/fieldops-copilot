@@ -1,7 +1,7 @@
 // Guards the demo: the seeded content must produce what DEMO_SCRIPT.md shows on screen.
 import { describe, expect, it } from 'vitest';
 import { sops, tickets } from '../scripts/demo-data.mjs';
-import { extractAssetId, inferAssetType, inferSymptom, parseSop, rankSops, summariseHistory } from '../src/lib/matcher.js';
+import { extractAssetId, inferAssetType, inferSymptom, parseSop, rankSops, sopQuery, summariseHistory } from '../src/lib/matcher.js';
 
 const byRef = Object.fromEntries(tickets.map((t) => [t.ref, t]));
 const pages = sops.map((s, i) => ({ id: String(i + 1), ...s }));
@@ -18,7 +18,9 @@ describe('demo data', () => {
     const type = inferAssetType(t.summary);
     const sym = inferSymptom(t.summary);
     expect([type, sym]).toEqual(['forklift', 'hydraulics']);
-    const top = rankSops(pages, type, sym)[0];
+    const ranked = rankSops(pages, sopQuery({ assetType: type, symptom: sym }));
+    expect(ranked).toHaveLength(1); // the bus SOP is never offered for a forklift
+    const top = ranked[0];
     expect(top.title).toBe('SOP: Forklift hydraulic leak repair');
     const parsed = parseSop(top.body);
     expect(parsed.safety).toHaveLength(3);
@@ -48,7 +50,7 @@ describe('demo data', () => {
     expect(extractAssetId(t.summary)).toBe('UNIT-12');
     expect(inferAssetType(t.summary)).toBe('bus');
     expect(inferSymptom(t.summary)).toBe('overheating');
-    expect(rankSops(pages, 'bus', 'overheating')[0].title).toBe('SOP: School bus cooling system overheating');
+    expect(rankSops(pages, sopQuery({ assetType: 'bus', symptom: 'overheating' })).map((p) => p.title)).toEqual(['SOP: School bus cooling system overheating']);
     expect(parseSop(sops[1].body).parts).toEqual(['TS-195-BUS', 'FB-8PK-1540']);
   });
 });

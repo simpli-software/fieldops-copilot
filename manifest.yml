@@ -12,11 +12,24 @@ modules:
     - key: fieldops-mcp
       name: FieldOps Copilot MCP
       tools:
+        - triage-ticket
         - get-asset-history
         - find-repair-sop
         - log-diagnostic-signoff
 
   action:
+    - key: triage-ticket
+      name: Triage maintenance ticket
+      function: triage-ticket-fn
+      actionVerb: GET
+      description: One-call triage of a fleet or equipment ticket. Returns the ticket, the detected asset, its breakdown history with repeat-failure flag, and the matching Confluence repair procedure with safety steps and parts.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: Jira or JSM issue key of the maintenance ticket, e.g. FLEET-12.
+
     - key: get-asset-history
       name: Get asset history
       function: get-asset-history-fn
@@ -81,6 +94,8 @@ modules:
   function:
     - key: panel-resolver
       handler: resolvers/index.handler
+    - key: triage-ticket-fn
+      handler: mcp/actions.triageTicket
     - key: get-asset-history-fn
       handler: mcp/actions.getAssetHistory
     - key: find-repair-sop-fn
@@ -105,6 +120,12 @@ permissions:
     - storage:app
 
 app:
+  # Atlassian requires app.rovo for rovo:mcp apps from 2027-01-05. Forge CLI 16.1.0 does not
+  # accept it yet; uncomment once `forge lint` allows it, and redeploy before that date.
+  # rovo:
+  #   tag: fieldops
+  #   description: Asset history, repair procedures and sign-off for fleet and equipment maintenance tickets
+  #   keywords: [maintenance, fleet, equipment, repair, triage]
   runtime:
     name: nodejs22.x
   id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
