@@ -3,10 +3,11 @@
 // or as the app (MCP), and can be tested with fakes.
 //
 // Access model:
-// - Panel: requests run asUser, so Jira and Confluence enforce the viewer's permissions.
-// - MCP: requests run asApp (remote MCP clients cannot complete asUser consent), so the
-//   service checks the calling user's permissions itself before returning or writing data.
-//   Checks fail closed: if a check cannot be made, nothing is returned or written.
+// - User mode (panel, and MCP tools by default): requests run asUser, so Jira and Confluence
+//   enforce the caller's permissions.
+// - App mode (MCP fallback when a remote client has no user consent yet): requests run asApp
+//   and `actor` is set, so the service checks that user's permissions itself before returning
+//   or writing data. Checks fail closed: if one cannot be made, nothing is returned or written.
 
 import {
   adfToText, buildAssetJql, buildSopCql, extractAssetId, inferAssetType, inferSymptom,
@@ -156,6 +157,8 @@ export function createService({ requestJira, requestConfluence, route, storage, 
   async function findRepairSop({ assetType, symptom, text }) {
     const query = sopQuery({ assetType, symptom, text });
     if (query.typeTerms.length + query.symptomTerms.length + query.keywordTerms.length === 0) {
+      // A ticket with nothing searchable in it simply has no procedure; no input at all is a mistake.
+      if (String(text ?? '').trim()) return { assetType: assetType ?? null, symptom: symptom ?? null, cql: null, matches: [] };
       throw new InputError('assetType, symptom or a description of the fault is required');
     }
     const cql = buildSopCql(query);
@@ -289,12 +292,20 @@ export function createService({ requestJira, requestConfluence, route, storage, 
       'Posting comment',
     );
 
-    // Audit copy of the sign-off, kept with the app (last 20 per issue).
-    const key = `signoffs:${issue.id}`;
-    const history = (await storage.get(key)) ?? [];
-    await storage.set(key, [{ ...record, commentId: comment?.id ?? null }, ...history].slice(0, MAX_SIGNOFFS_KEPT));
+    // Audit copy of the sign-off, kept with the app (last 20 per issue). The comment is the
+    // record: once it is posted the sign-off has happened, so a storage failure must not be
+    // reported as a failed sign-off (a retry would post the comment twice).
+    let auditCopySaved = true;
+    try {
+      const key = `signoffs:${issue.id}`;
+      const history = (await storage.get(key)) ?? [];
+      await storage.set(key, [{ ...record, commentId: comment?.id ?? null }, ...history].slice(0, MAX_SIGNOFFS_KEPT));
+    } catch (err) {
+      auditCopySaved = false;
+      console.error(`FieldOps sign-off audit copy not saved: ${err?.name ?? 'Error'}`);
+    }
 
-    return { ok: true, issueKey: issue.key, commentId: comment?.id ?? null, signedAt: record.signedAt, stepsRecorded: steps.length, partsRequested: parts };
+    return { ok: true, issueKey: issue.key, commentId: comment?.id ?? null, signedAt: record.signedAt, stepsRecorded: steps.length, partsRequested: parts, auditCopySaved };
   }
 
   return { getIssueContext, getAssetHistory, findRepairSop, triageTicket, getChecklist, setChecklistItem, logDiagnosticSignoff };

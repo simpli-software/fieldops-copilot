@@ -76,6 +76,11 @@ describe('MCP actions', () => {
     appSvc.triageTicket.mockRejectedValue(Object.assign(new Error('Permission check failed with HTTP 403'), { status: 403 }));
     const r = await actions.triageTicket({ issueKey: 'FLEET-9' }, caller);
     expect(r.error).toMatch(/Open the FieldOps Copilot panel on any Jira issue once/);
+    // An outage in app mode is reported as an outage, not as a consent problem.
+    appSvc.triageTicket.mockRejectedValue(Object.assign(new Error('Jira search failed with HTTP 503'), { status: 503 }));
+    await expect(actions.triageTicket({ issueKey: 'FLEET-9' }, caller)).resolves.toEqual(GENERIC);
+    appSvc.triageTicket.mockRejectedValue(Object.assign(new Error('Permission check failed with HTTP 429'), { status: 429 }));
+    await expect(actions.triageTicket({ issueKey: 'FLEET-9' }, caller)).resolves.toEqual(GENERIC);
     appSvc.triageTicket.mockRejectedValue(new InputError('Issue not found, or you do not have permission to view it'));
     await expect(actions.triageTicket({ issueKey: 'HR-1' }, caller)).resolves.toEqual({ error: 'Issue not found, or you do not have permission to view it' });
     log.mockRestore();

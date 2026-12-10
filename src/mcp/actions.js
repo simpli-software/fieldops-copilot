@@ -12,6 +12,7 @@ import { InputError } from '../lib/service.js';
 
 const GRANT_ACCESS =
   'FieldOps Copilot cannot act for you from this client yet. Open the FieldOps Copilot panel on any Jira issue once, allow access, then try again.';
+const PERMISSION_CHECK = /^(Page permission|Permission) check failed/;
 const needsConsent = (err) => err?.name === 'NEEDS_AUTHENTICATION_ERR' || err?.status === 401;
 
 function run(context, fn) {
@@ -26,10 +27,13 @@ function run(context, fn) {
     try {
       return await fn(serviceAsAppFor(caller), caller);
     } catch (err) {
-      if (err instanceof InputError) throw err;
-      // Neither route worked. The one-time consent the issue panel asks for fixes the first.
-      console.error(`FieldOps MCP fallback failed: ${err?.status ?? err?.name ?? 'Error'}`);
-      throw new InputError(GRANT_ACCESS);
+      // The app was refused when checking this user's permissions: neither route works yet.
+      // The one-time consent the issue panel asks for fixes the first route. Any other failure
+      // (outage, rate limit) is reported as what it is.
+      if (PERMISSION_CHECK.test(err?.message ?? '') && (err.status === 401 || err.status === 403)) {
+        throw new InputError(GRANT_ACCESS);
+      }
+      throw err;
     }
   });
 }

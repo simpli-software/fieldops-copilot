@@ -94,6 +94,19 @@ describe('triageTicket', () => {
     expect(t.procedure).toMatchObject({ id: '1', parts: ['HC-4471-K'] });
     expect(t.otherProcedures).toEqual([]);
   });
+  it('as the app, filters every part of the triage for the caller', async () => {
+    const requestJira = jiraSite({ issues: issue('Forklift ASSET-402 hydraulic leak'), search: searchHits, browse: ['9', '7'] });
+    const requestConfluence = vi.fn(async (path) => (path.includes('/permission/check') ? ok({ hasPermission: !path.includes('/content/2/') }) : ok(confluenceResults)));
+    const { svc } = make({ requestJira, requestConfluence, actor: { accountId: CALLER } });
+    const t = await svc.triageTicket({ issueKey: 'FLEET-9' });
+    expect(t.history.tickets.map((x) => x.key)).toEqual(['FLEET-7']);
+    expect(t.procedure.id).toBe('1');
+    expect(JSON.stringify(t)).not.toMatch(/secret HR note|secret step|HR-50/);
+
+    const hidden = make({ requestJira: jiraSite({ issues: issue('Forklift ASSET-402 hydraulic leak'), browse: [] }), requestConfluence, actor: { accountId: CALLER } });
+    await expect(hidden.svc.triageTicket({ issueKey: 'FLEET-9' })).rejects.toThrow('Issue not found, or you do not have permission to view it');
+  });
+
   it('copes with a ticket that has no asset tag and nothing searchable', async () => {
     const requestConfluence = vi.fn();
     const { svc } = make({ requestJira: jiraSite({ issues: issue('Help please, urgent') }), requestConfluence });
@@ -203,9 +216,11 @@ describe('findRepairSop', () => {
     expect(JSON.stringify(r)).not.toContain('secret step');
   });
 
-  it('needs at least one input', async () => {
-    const { svc } = make();
+  it('needs at least one input, but a ticket with nothing searchable just has no procedure', async () => {
+    const { svc, requestConfluence } = make();
     await expect(svc.findRepairSop({})).rejects.toBeInstanceOf(InputError);
+    await expect(svc.findRepairSop({ assetType: '', symptom: '', text: 'Help please, urgent' })).resolves.toMatchObject({ matches: [] });
+    expect(requestConfluence).not.toHaveBeenCalled();
   });
 });
 
@@ -247,7 +262,7 @@ describe('logDiagnosticSignoff', () => {
       technician: ' Ana  Ruiz ', completedSteps: '["Lockout","Replace seal"]', partsNeeded: 'HC-4471-K',
       assetId: 'asset-402', source: 'panel', actorAccountId: CALLER,
     }));
-    expect(r).toEqual({ ok: true, issueKey: 'FLEET-9', commentId: '10001', signedAt: '2026-12-10T12:00:00.000Z', stepsRecorded: 2, partsRequested: ['HC-4471-K'] });
+    expect(r).toEqual({ ok: true, issueKey: 'FLEET-9', commentId: '10001', signedAt: '2026-12-10T12:00:00.000Z', stepsRecorded: 2, partsRequested: ['HC-4471-K'], auditCopySaved: true });
     const [path, init] = requestJira.mock.calls.find(([p]) => p.endsWith('/comment'));
     expect(path).toBe('/rest/api/3/issue/10042/comment');
     const body = JSON.parse(init.body);
@@ -295,6 +310,16 @@ describe('logDiagnosticSignoff', () => {
     const { svc, storage } = make({ requestJira: jiraSite({ issues: issue9, commentStatus: 500 }) });
     await expect(svc.logDiagnosticSignoff(signoff())).rejects.toThrow('HTTP 500');
     expect(storage._m.size).toBe(0);
+  });
+
+  it('still reports success when only the audit copy fails, so nobody retries into a second comment', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const requestJira = jiraSite({ issues: issue9 });
+    const storage = { ...memoryStorage(), set: async () => { throw Object.assign(new Error('KVS down'), { status: 401 }); } };
+    const { svc } = make({ requestJira, storage });
+    await expect(svc.logDiagnosticSignoff(signoff())).resolves.toMatchObject({ ok: true, commentId: '10001', auditCopySaved: false });
+    expect(requestJira.mock.calls.filter(([p]) => p.endsWith('/comment'))).toHaveLength(1);
+    log.mockRestore();
   });
 
   it('drops a malformed account id instead of putting it in the comment', async () => {

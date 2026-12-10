@@ -218,7 +218,8 @@ Matching is deterministic. The app does not use an AI model.
 - **A wrong procedure is worse than none.** A page is only offered when all of these hold:
   - it looks like a procedure: it has a label such as `sop`, `procedure`, `manual` or `checklist`, or one of those words in its title;
   - it mentions the asset type, when the type is known;
-  - it mentions the symptom, when the symptom is known.
+  - it mentions the symptom, when the symptom is known;
+  - when only one of the two is known, it also mentions another word from the ticket. A truck ticket about a slipping transmission is never answered with a truck brake procedure.
 - **Repeat failure.** The asset is flagged when it has 2 or more tickets, including the current one, in the last 90 days.
 
 ## Permissions and data

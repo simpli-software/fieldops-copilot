@@ -1,7 +1,8 @@
 // Wires the service to Forge.
-// - Panel: asUser(), so users only see what Jira and Confluence already let them see.
-// - MCP: asApp() (remote MCP clients cannot complete asUser consent), with the calling user
-//   passed as `actor` so the service checks that user's permissions itself.
+// - serviceAsUser(): asUser(), so Jira and Confluence enforce the caller's permissions. Used by
+//   the panel, and by MCP tools first.
+// - serviceAsAppFor(accountId): asApp() with the calling user passed as `actor`, so the service
+//   checks that user's permissions itself. Used by MCP tools only when asUser has no consent.
 import api, { __getRuntime, route } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';
 import { createService } from './service.js';

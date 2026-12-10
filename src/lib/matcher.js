@@ -130,18 +130,29 @@ const clean = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9 -]/g, ' ').
 export function keywords(text, max = 6) {
   const out = [];
   const stripped = String(text ?? '').replace(new RegExp(ASSET_RE.source, 'gi'), ' ').replace(/\b[A-Z][A-Z0-9_]+-\d+\b/g, ' ');
-  for (const w of clean(stripped).split(/[ -]+/)) {
+  for (const raw of clean(stripped).split(/[ -]+/)) {
+    // Plain plurals are reduced ("brakes" -> "brake") so they match either form on a page.
+    const w = /[^sui]s$/.test(raw) && raw.length > 4 ? raw.slice(0, -1) : raw;
     if (w.length >= 4 && !/^\d+$/.test(w) && !STOPWORDS.has(w) && !out.includes(w)) out.push(w);
     if (out.length >= max) break;
   }
   return out;
 }
 
+// Words a procedure must contain for a symptom, where the canonical name is too loose.
+// "start" alone appears in almost every procedure, so no-start needs the whole phrase.
+const SYMPTOM_SOP_TERMS = {
+  'no-start': ['no start', 'no-start', 'not start', 'fails to start', 'cranks'],
+};
+
 /**
  * What to look for in a procedure page.
  * - typeTerms / symptomTerms: from the known tables when the input matches one, otherwise the
  *   significant words of the input, so any industry's wording works.
- * - keywordTerms: only when neither type nor symptom is known; taken from the ticket text.
+ * - contextTerms: when only one of type and symptom is known, the rest of the ticket's own
+ *   words. The page must mention at least one, so "truck transmission slipping" is never
+ *   answered with a truck brake procedure.
+ * - keywordTerms: when neither is known; taken from the ticket text.
  */
 export function sopQuery({ assetType, symptom, text } = {}) {
   // Accept a canonical name ("fault-code") as well as free text ("check engine light").
@@ -150,11 +161,18 @@ export function sopQuery({ assetType, symptom, text } = {}) {
   const symKey = canon(SYMPTOMS, symptom) ?? inferSymptom(symptom);
   const typeTerms = typeKey ? [typeKey, ...ASSET_TYPES[typeKey].slice(0, 2)] : keywords(assetType, 3);
   const symptomTerms = symKey
-    ? [symKey === 'no-start' ? 'start' : symKey.replace(/-/g, ' '), ...SYMPTOMS[symKey].slice(0, 2)]
+    ? SYMPTOM_SOP_TERMS[symKey] ?? [symKey.replace(/-/g, ' '), ...SYMPTOMS[symKey].slice(0, 2)]
     : keywords(symptom, 4);
   const uniq = (arr) => [...new Set(arr.map(clean).filter((t) => t.length >= 3))];
-  const q = { typeTerms: uniq(typeTerms), symptomTerms: uniq(symptomTerms), keywordTerms: [] };
-  if (q.typeTerms.length === 0 && q.symptomTerms.length === 0) q.keywordTerms = keywords(text, 6);
+  const q = { typeTerms: uniq(typeTerms), symptomTerms: uniq(symptomTerms), contextTerms: [], keywordTerms: [] };
+
+  // The ticket's words that the type and symptom terms do not already cover.
+  const known = [...q.typeTerms, ...q.symptomTerms, ...(typeKey ? ASSET_TYPES[typeKey] : []), ...(symKey ? SYMPTOMS[symKey] : [])];
+  const rest = keywords(text, 8).filter((w) => !known.some((t) => countHits(w, t) > 0 || countHits(t, w) > 0)).slice(0, 6);
+  const haveType = q.typeTerms.length > 0;
+  const haveSymptom = q.symptomTerms.length > 0;
+  if (!haveType && !haveSymptom) q.keywordTerms = rest;
+  else if (haveType !== haveSymptom) q.contextTerms = rest;
   return q;
 }
 
@@ -170,7 +188,7 @@ export function isProcedurePage(page) {
 
 /** CQL that pulls candidate procedure pages. Final filtering and ranking happen locally. */
 export function buildSopCql(query) {
-  const terms = [...query.typeTerms, ...query.symptomTerms, ...query.keywordTerms].slice(0, 12);
+  const terms = [...query.typeTerms, ...query.symptomTerms, ...query.contextTerms, ...query.keywordTerms].slice(0, 14);
   if (terms.length === 0) throw new Error('Nothing to search for');
   const looksLikeProcedure = [
     `label in (${PROCEDURE_LABELS.map((l) => `"${l}"`).join(', ')})`,
@@ -202,6 +220,7 @@ function groupScore(page, terms) {
  * - the page must look like a procedure (label or title);
  * - when the asset type is known, the page must mention it;
  * - when the symptom is known, the page must mention it;
+ * - when only one of the two is known, the page must also mention one of the ticket's other words;
  * - with only free-text keywords, it needs a title hit or two different keywords.
  */
 export function scoreSop(page, query) {
@@ -213,11 +232,13 @@ export function scoreSop(page, query) {
   };
   const type = groupScore(p, query.typeTerms);
   const symptom = groupScore(p, query.symptomTerms);
+  const context = groupScore(p, query.contextTerms);
   const kw = groupScore(p, query.keywordTerms);
   if (query.typeTerms.length && type.score === 0) return 0;
   if (query.symptomTerms.length && symptom.score === 0) return 0;
+  if (query.contextTerms.length && context.score === 0) return 0;
   if (query.keywordTerms.length && !(kw.titleHit || kw.distinct >= 2)) return 0;
-  return type.score + symptom.score + kw.score;
+  return type.score + symptom.score + context.score + kw.score;
 }
 
 export function rankSops(pages, query, limit = 3) {
