@@ -1,32 +1,34 @@
-// Issue panel resolver. Runs as the viewing user; the issue key always comes from the
+// Issue panel resolver. Runs as the viewing user. The issue key and id always come from the
 // Forge context, never from the client payload.
 import Resolver from '@forge/resolver';
-import { serviceAs } from '../lib/forge.js';
+import { serviceAsUser } from '../lib/forge.js';
 import { safely } from '../lib/errors.js';
 
 const resolver = new Resolver();
-const issueKeyOf = (context) => context?.extension?.issue?.key;
+const issueOf = (context) => context?.extension?.issue ?? {};
 
-resolver.define('getContext', ({ context }) => safely(() => serviceAs('user').getIssueContext(issueKeyOf(context))));
+resolver.define('getContext', ({ context }) => safely(() => serviceAsUser().getIssueContext(issueOf(context).key)));
 
 resolver.define('getAssetHistory', ({ payload, context }) =>
-  safely(() => serviceAs('user').getAssetHistory({ assetId: payload?.assetId, currentKey: issueKeyOf(context) })),
+  safely(() => serviceAsUser().getAssetHistory({ assetId: payload?.assetId, currentKey: issueOf(context).key })),
 );
 
 resolver.define('findRepairSop', ({ payload }) =>
-  safely(() => serviceAs('user').findRepairSop({ assetType: payload?.assetType, symptom: payload?.symptom })),
+  safely(() => serviceAsUser().findRepairSop({ assetType: payload?.assetType, symptom: payload?.symptom })),
 );
 
-resolver.define('getChecklist', ({ context }) => safely(() => serviceAs('user').getChecklist(issueKeyOf(context))));
+resolver.define('getChecklist', ({ payload, context }) =>
+  safely(() => serviceAsUser().getChecklist(issueOf(context).id, payload?.pageId)),
+);
 
 resolver.define('setChecklistItem', ({ payload, context }) =>
-  safely(() => serviceAs('user').setChecklistItem(issueKeyOf(context), payload?.itemId, Boolean(payload?.checked))),
+  safely(() => serviceAsUser().setChecklistItem(issueOf(context).id, payload?.pageId, payload?.itemId, Boolean(payload?.checked))),
 );
 
 resolver.define('signOff', ({ payload, context }) =>
   safely(() =>
-    serviceAs('user').logDiagnosticSignoff({
-      issueKey: issueKeyOf(context),
+    serviceAsUser().logDiagnosticSignoff({
+      issueKey: issueOf(context).key,
       technician: payload?.technician,
       completedSteps: payload?.completedSteps,
       partsNeeded: payload?.partsNeeded,

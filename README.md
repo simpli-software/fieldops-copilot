@@ -16,7 +16,7 @@ The panel has three cards.
 
 1. **Asset history.** Shows the last 3 past tickets for the asset, and the last technician note. If the asset has 2 or more tickets in the last 90 days (counting the current one), a repeat-failure alert shows.
 2. **Repair SOP.** Shows the matching Confluence SOP. Safety items come first. Steps are checkboxes. Ticks are saved per issue in Forge storage.
-3. **Sign-off.** Tick the parts from the SOP, add other parts, and type the technician's name. One button posts a structured compliance comment on the ticket. The comment has the technician's name, the UTC time, an @mention of the user who submitted it, the asset, the procedure, the completed steps and the parts needed.
+3. **Sign-off.** Tick the parts from the SOP, add other parts, and type the technician's name. One button posts a structured compliance comment on the ticket. On Jira Service Management it is an internal note, so customers do not see it. The comment has the technician's name, the UTC time, an @mention of the user who submitted it, the asset, the procedure, the completed steps and the parts needed.
 
 ### MCP server
 
@@ -26,7 +26,13 @@ The Rovo MCP module (`rovo:mcp`, key `fieldops-mcp`, named "FieldOps Copilot MCP
 - `find-repair-sop` (GET): searches Confluence for the procedure that matches an asset type and symptom. Returns steps, the safety checklist and part numbers.
 - `log-diagnostic-signoff` (CREATE): records a sign-off with the completed steps and parts needed, and posts the compliance comment on the issue.
 
-Panel calls run as the signed-in user, so a user sees only what Jira lets them see. The MCP actions run as the app, not as the user. External MCP clients hit a known asUser consent issue, so the app uses asApp for these actions. Access to the tools is therefore controlled by the site admin, who turns the tools on for the installation (see [Enable the MCP server](#enable-the-mcp-server)). Only the three tools above are exposed.
+Panel calls run as the signed-in user, so a user sees only what Jira and Confluence let them see. The MCP actions run as the app, because external MCP clients hit a known asUser consent issue. To keep the same access rules, each MCP action reads the calling user from the Forge context and checks that user's permissions before it returns or writes anything:
+
+- `get-asset-history` returns only issues the caller can browse, and never shows role- or group-restricted comments.
+- `find-repair-sop` returns only pages the caller can read.
+- `log-diagnostic-signoff` posts only if the caller can browse and comment on the issue, and the comment @mentions the caller.
+
+Calls with no signed-in user are refused. If a permission check cannot be made, the action returns an error and shows or writes nothing. A site admin also has to turn the tools on (see [Enable the MCP server](#enable-the-mcp-server)). Only the three tools above are exposed.
 
 ## Requirements
 
@@ -218,13 +224,14 @@ Matching is deterministic. The app does not use an AI model.
 | `write:jira-work` | Post the sign-off comment on the issue. |
 | `read:confluence-content.summary` | Use the Confluence content search endpoint. |
 | `read:confluence-content.all` | Read SOP page bodies for the steps, safety items and part numbers. |
+| `read:confluence-content.permission` | Check that an MCP caller can read a page before returning it. |
 | `search:confluence` | Run CQL searches to find SOP pages. |
 | `storage:app` | Save checklist ticks and sign-off records in Forge storage. |
 
 What is stored, per issue, in Forge storage:
 
-- the checklist ticks,
-- the last 20 sign-offs.
+- the checklist ticks, keyed by issue ID, SOP page ID and a hash of the step text (so an edited page never moves a tick to a different step),
+- an audit copy of the last 20 sign-offs (technician name, submitting user's account ID, steps, parts, time).
 
 The app has no external egress. It calls Jira, Confluence and Forge storage only.
 

@@ -114,9 +114,9 @@ export function sopSearchTerms(assetType, symptom) {
   const typeKey = inferAssetType(assetType) ?? assetType;
   const symKey = inferSymptom(symptom) ?? symptom;
   add(typeKey);
-  (ASSET_TYPES[typeKey] ?? []).slice(0, 2).forEach(add);
+  (Object.hasOwn(ASSET_TYPES, typeKey) ? ASSET_TYPES[typeKey] : []).slice(0, 2).forEach(add);
   add(symKey === 'no-start' ? 'start' : symKey);
-  (SYMPTOMS[symKey] ?? []).slice(0, 2).forEach(add);
+  (Object.hasOwn(SYMPTOMS, symKey) ? SYMPTOMS[symKey] : []).slice(0, 2).forEach(add);
   return [...terms].slice(0, 8);
 }
 
@@ -167,7 +167,8 @@ export function htmlToText(html) {
     .trim();
 }
 
-const PART_RE = /\b(?:P\/N|PN|Part\s*(?:No\.?|Number|#))\s*[:#]?\s*([A-Z0-9][A-Z0-9-]{3,24})/gi;
+// The captured part number must contain a digit, so prose like "Part No. listed" is ignored.
+const PART_RE = /\b(?:P\/N|PN|Part\s*(?:No\.?|Number|#))\s*[:#]?\s*((?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{3,24})/gi;
 const SAFETY_RE = /\b(safety|lockout|tagout|loto|ppe|warning|caution|danger|de-?energi[sz]e|chock|isolate)\b/i;
 
 /** Pull steps, safety items and part numbers out of a Confluence storage-format page. */
@@ -188,11 +189,26 @@ export function parseSop(storageHtml) {
   const steps = items.filter((t) => !SAFETY_RE.test(t));
   const text = htmlToText(html);
   const parts = [...new Set([...text.matchAll(PART_RE)].map((m) => m[1].toUpperCase()))];
-  return {
-    safety: safety.map((t, i) => ({ id: `s${i + 1}`, text: t })),
-    steps: steps.map((t, i) => ({ id: `p${i + 1}`, text: t })),
-    parts,
+  // Item ids come from the step text, not its position, so editing or reordering a page
+  // never moves a saved tick onto a different step.
+  const used = new Set();
+  const withId = (kind) => (t) => {
+    let id = `${kind}-${hash36(t)}`;
+    for (let n = 2; used.has(id); n++) id = `${kind}-${hash36(t)}-${n}`;
+    used.add(id);
+    return { id, text: t };
   };
+  return { safety: safety.map(withId('s')), steps: steps.map(withId('p')), parts };
+}
+
+/** FNV-1a 32-bit hash of the normalised text, base 36. Deterministic and short. */
+export function hash36(text) {
+  let h = 0x811c9dc5;
+  for (const ch of String(text).toLowerCase().replace(/\s+/g, ' ').trim()) {
+    h ^= ch.codePointAt(0);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(36);
 }
 
 /** Plain text from Atlassian Document Format (comments, descriptions). */
@@ -245,7 +261,7 @@ export function normaliseList(input, { max = 50, maxLen = 200 } = {}) {
       try {
         arr = JSON.parse(s);
       } catch {
-        arr = s.slice(1, -1).split(/[,\n]/);
+        arr = s.replace(/^\[/, '').replace(/\]$/, '').split(/[,\n]/);
       }
     } else {
       arr = s.split(/[\n,;]/);

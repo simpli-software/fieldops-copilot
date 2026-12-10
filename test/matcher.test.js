@@ -90,6 +90,11 @@ describe('buildSopCql', () => {
     expect(cql).not.toMatch(/"[^"]*"[^"]*"\s*OR space/);
     expect(cql.match(/"/g).length % 2).toBe(0);
   });
+  it('does not crash on prototype property names', () => {
+    for (const bad of ['constructor', '__proto__', 'toString']) {
+      expect(() => buildSopCql(bad, 'leak')).not.toThrow();
+    }
+  });
   it('throws when there is nothing to search for', () => {
     expect(() => buildSopCql('', '')).toThrow();
   });
@@ -129,14 +134,30 @@ describe('parseSop', () => {
     const sop = parseSop(forkliftSop.body);
     expect(sop.safety.map((s) => s.text)).toEqual(['Lockout/tagout the key switch', 'Wear PPE: gloves and eye protection']);
     expect(sop.steps.map((s) => s.text)).toEqual(['Lower the forks fully', 'Inspect lift cylinder seals', 'Replace seal kit P/N HC-4471-K']);
-    expect(sop.steps[0].id).toBe('p1');
-    expect(sop.safety[1].id).toBe('s2');
+    expect(sop.steps[0].id).toMatch(/^p-[a-z0-9]+$/);
+    expect(sop.safety[1].id).toMatch(/^s-[a-z0-9]+$/);
     expect(sop.parts).toEqual(['HC-4471-K', 'HO-AW32-5G']);
   });
   it('keeps a Parts section out of the steps but still reads its part numbers', () => {
     const sop = parseSop('<h2>Steps</h2><ol><li>Drain oil</li></ol><h2>Parts</h2><ul><li>Filter P/N OF-22</li></ul><h2>Finish</h2><ol><li>Test run</li></ol>');
     expect(sop.steps.map((s) => s.text)).toEqual(['Drain oil', 'Test run']);
     expect(sop.parts).toEqual(['OF-22']);
+  });
+  it('gives each step an id from its text, stable across edits and reordering', () => {
+    const a = parseSop('<ol><li>Drain oil</li><li>Replace filter</li></ol>');
+    const b = parseSop('<ol><li>Check level</li><li>Replace  filter</li><li>Drain oil</li></ol>');
+    const idOf = (sop, t) => sop.steps.find((s) => s.text.replace(/\s+/g, ' ') === t).id;
+    expect(idOf(b, 'Drain oil')).toBe(idOf(a, 'Drain oil'));
+    expect(idOf(b, 'Replace filter')).toBe(idOf(a, 'Replace filter'));
+    expect(new Set(b.steps.map((s) => s.id)).size).toBe(3);
+  });
+  it('keeps ids unique for repeated step text', () => {
+    const ids = parseSop('<ol><li>Test run</li><li>Test run</li></ol>').steps.map((s) => s.id);
+    expect(ids[0]).not.toBe(ids[1]);
+    expect(ids[1]).toBe(`${ids[0]}-2`);
+  });
+  it('ignores part-number prose without a digit', () => {
+    expect(parseSop('<p>Check the part number before ordering. Part No. listed below. P/N AB-1234</p>').parts).toEqual(['AB-1234']);
   });
   it('handles empty input', () => {
     expect(parseSop('')).toEqual({ safety: [], steps: [], parts: [] });
@@ -197,6 +218,7 @@ describe('normaliseList', () => {
     expect(normaliseList('["Drain oil","Replace filter"]')).toEqual(['Drain oil', 'Replace filter']);
     expect(normaliseList('Drain oil\nReplace filter, Test run')).toEqual(['Drain oil', 'Replace filter', 'Test run']);
     expect(normaliseList('[broken json, still split]')).toEqual(['broken json', 'still split']);
+    expect(normaliseList('[a, b')).toEqual(['a', 'b']);
   });
   it('caps count and length', () => {
     expect(normaliseList(Array.from({ length: 80 }, (_, i) => `s${i}`))).toHaveLength(50);
