@@ -211,7 +211,8 @@ function App() {
   useEffect(() => {
     if (!pageId) return;
     call('getChecklist', { pageId }).then((list) => {
-      if (!list.error && list.pageId === pageId) setChecked(list.checked ?? {});
+      // Merge, so a tick made while this was loading is kept.
+      if (!list.error && list.pageId === pageId) setChecked((prev) => ({ ...(list.checked ?? {}), ...prev }));
     });
   }, [pageId]);
 
