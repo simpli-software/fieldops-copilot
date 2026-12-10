@@ -1,1 +1,238 @@
-import React from 'react'; import ForgeReconciler, { Text } from '@forge/react'; ForgeReconciler.render(<Text>FieldOps</Text>);
+import React, { useCallback, useEffect, useState } from 'react';
+import ForgeReconciler, {
+  Box, Button, Checkbox, Heading, Inline, Link, LoadingButton, Lozenge, SectionMessage, Spinner,
+  Stack, Strong, Text, Textfield, xcss,
+} from '@forge/react';
+import { invoke } from '@forge/bridge';
+
+const card = xcss({
+  borderColor: 'color.border',
+  borderStyle: 'solid',
+  borderWidth: 'border.width',
+  borderRadius: 'border.radius.200',
+  padding: 'space.200',
+});
+
+const fmtDate = (iso) => (iso ? new Date(iso).toISOString().slice(0, 10) : '');
+
+// Resolver call that never throws: errors come back as { error }.
+async function call(name, payload) {
+  try {
+    return (await invoke(name, payload)) ?? { error: 'No response' };
+  } catch {
+    return { error: 'Could not reach FieldOps Copilot. Reload the issue and try again.' };
+  }
+}
+
+function AssetBar({ ctx, assetId, onSetAsset }) {
+  const [editing, setEditing] = useState(!assetId);
+  const [draft, setDraft] = useState(assetId ?? '');
+  useEffect(() => setEditing(!assetId), [assetId]);
+
+  if (!editing) {
+    return (
+      <Inline space="space.100" alignBlock="center" shouldWrap>
+        <Text>Asset</Text>
+        <Lozenge appearance="inprogress" isBold>{assetId}</Lozenge>
+        {ctx.assetType && <Lozenge>{ctx.assetType}</Lozenge>}
+        {ctx.symptom && <Lozenge appearance="moved">{ctx.symptom}</Lozenge>}
+        <Button appearance="subtle" spacing="compact" onClick={() => setEditing(true)}>Change</Button>
+      </Inline>
+    );
+  }
+  return (
+    <Stack space="space.100">
+      {!assetId && <Text>No asset tag found in this ticket. Enter one to load its history.</Text>}
+      <Inline space="space.100" alignBlock="center">
+        <Textfield
+          name="assetId"
+          placeholder="ASSET-402 or UNIT-12"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+        <Button appearance="primary" isDisabled={!draft.trim()} onClick={() => onSetAsset(draft.trim())}>Load</Button>
+      </Inline>
+    </Stack>
+  );
+}
+
+function HistoryCard({ history }) {
+  return (
+    <Box xcss={card}>
+      <Stack space="space.150">
+        <Heading as="h3" size="small">Asset history</Heading>
+        {!history && <Spinner size="small" label="Loading history" />}
+        {history?.error && <SectionMessage appearance="warning"><Text>{history.error}</Text></SectionMessage>}
+        {history && !history.error && (
+          <>
+            {history.repeatFailure ? (
+              <SectionMessage appearance="error" title="Repeat failure">
+                <Text>
+                  {history.assetId} has {history.failuresInWindow} tickets in the last {history.windowDays} days. Check root cause, not just the symptom.
+                </Text>
+              </SectionMessage>
+            ) : (
+              <Text>
+                {history.failuresInWindow} ticket{history.failuresInWindow === 1 ? '' : 's'} in the last {history.windowDays} days, {history.totalTickets} in total.
+              </Text>
+            )}
+            {history.tickets.slice(0, 3).map((t) => (
+              <Inline key={t.key} space="space.100" alignBlock="center" shouldWrap>
+                <Link href={`/browse/${t.key}`}>{t.key}</Link>
+                <Text>{t.summary}</Text>
+                <Lozenge appearance={t.resolved ? 'success' : 'default'}>{t.status}</Lozenge>
+                <Text>{fmtDate(t.created)}</Text>
+              </Inline>
+            ))}
+            {history.lastTechnicianNote && (
+              <Text>
+                <Strong>Last note</Strong> ({history.lastTechnicianNote.author}, {history.lastTechnicianNote.issueKey}): {history.lastTechnicianNote.text}
+              </Text>
+            )}
+          </>
+        )}
+      </Stack>
+    </Box>
+  );
+}
+
+function SopCard({ sop, checked, onToggle }) {
+  const top = sop?.matches?.[0];
+  const item = (i) => (
+    <Checkbox key={i.id} name={i.id} value={i.id} label={i.text} isChecked={Boolean(checked[i.id])} onChange={(e) => onToggle(i.id, e.target.checked)} />
+  );
+  return (
+    <Box xcss={card}>
+      <Stack space="space.150">
+        <Heading as="h3" size="small">Repair procedure</Heading>
+        {!sop && <Spinner size="small" label="Finding procedure" />}
+        {sop?.error && <SectionMessage appearance="warning"><Text>{sop.error}</Text></SectionMessage>}
+        {sop && !sop.error && !top && <Text>No matching procedure in Confluence for this asset type and symptom.</Text>}
+        {top && (
+          <>
+            {top.url ? <Link href={top.url} openNewTab>{top.title}</Link> : <Text>{top.title}</Text>}
+            {top.safety.length > 0 && (
+              <Stack space="space.050">
+                <Text><Strong>Safety first</Strong></Text>
+                {top.safety.map(item)}
+              </Stack>
+            )}
+            {top.steps.length > 0 && (
+              <Stack space="space.050">
+                <Text><Strong>Steps</Strong></Text>
+                {top.steps.map(item)}
+              </Stack>
+            )}
+          </>
+        )}
+      </Stack>
+    </Box>
+  );
+}
+
+function SignoffCard({ ctxAsset, sop, checked }) {
+  const top = sop?.matches?.[0];
+  const [technician, setTechnician] = useState('');
+  const [parts, setParts] = useState({});
+  const [extraParts, setExtraParts] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+
+  const allItems = top ? [...top.safety, ...top.steps] : [];
+  const completed = allItems.filter((i) => checked[i.id]).map((i) => i.text);
+  const partsNeeded = [
+    ...Object.keys(parts).filter((p) => parts[p]),
+    ...extraParts.split(',').map((p) => p.trim()).filter(Boolean),
+  ];
+
+  const submit = async () => {
+    setBusy(true);
+    setResult(await call('signOff', { technician, completedSteps: completed, partsNeeded, assetId: ctxAsset, sopTitle: top?.title ?? null }));
+    setBusy(false);
+  };
+
+  return (
+    <Box xcss={card}>
+      <Stack space="space.150">
+        <Heading as="h3" size="small">Sign off and request parts</Heading>
+        {top?.parts?.length > 0 && (
+          <Stack space="space.050">
+            <Text><Strong>Parts from the procedure</Strong></Text>
+            {top.parts.map((p) => (
+              <Checkbox key={p} name={`part-${p}`} value={p} label={p} isChecked={Boolean(parts[p])} onChange={(e) => setParts({ ...parts, [p]: e.target.checked })} />
+            ))}
+          </Stack>
+        )}
+        <Textfield name="extraParts" placeholder="Other parts, comma separated" value={extraParts} onChange={(e) => setExtraParts(e.target.value)} />
+        <Textfield name="technician" placeholder="Technician name" value={technician} onChange={(e) => setTechnician(e.target.value)} />
+        <Inline space="space.100" alignBlock="center">
+          <LoadingButton appearance="primary" isLoading={busy} isDisabled={!technician.trim() || completed.length === 0} onClick={submit}>
+            Sign off {completed.length} step{completed.length === 1 ? '' : 's'}
+          </LoadingButton>
+          {completed.length === 0 && <Text>Tick the steps you completed first.</Text>}
+        </Inline>
+        {result?.error && <SectionMessage appearance="error"><Text>{result.error}</Text></SectionMessage>}
+        {result?.ok && (
+          <SectionMessage appearance="success" title="Signed off">
+            <Text>Comment added to {result.issueKey} at {result.signedAt}. {result.partsRequested.length} part(s) requested.</Text>
+          </SectionMessage>
+        )}
+      </Stack>
+    </Box>
+  );
+}
+
+function App() {
+  const [ctx, setCtx] = useState(null);
+  const [assetId, setAssetId] = useState(null);
+  const [history, setHistory] = useState(null);
+  const [sop, setSop] = useState(null);
+  const [checked, setChecked] = useState({});
+
+  useEffect(() => {
+    (async () => {
+      const [c, list] = await Promise.all([call('getContext'), call('getChecklist')]);
+      setCtx(c);
+      if (!list.error) setChecked(list.checked ?? {});
+      if (c.error) return;
+      setAssetId(c.assetId);
+      setSop(c.assetType || c.symptom
+        ? await call('findRepairSop', { assetType: c.assetType ?? '', symptom: c.symptom ?? '' })
+        : { matches: [] });
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (!assetId) return;
+    setHistory(null);
+    call('getAssetHistory', { assetId }).then(setHistory);
+  }, [assetId]);
+
+  const toggle = useCallback(async (itemId, isOn) => {
+    setChecked((prev) => {
+      const next = { ...prev };
+      if (isOn) next[itemId] = true; else delete next[itemId];
+      return next;
+    });
+    const saved = await call('setChecklistItem', { itemId, checked: isOn });
+    if (!saved.error) setChecked(saved.checked);
+  }, []);
+
+  if (!ctx) return <Spinner label="Loading FieldOps Copilot" />;
+  if (ctx.error) return <SectionMessage appearance="error"><Text>{ctx.error}</Text></SectionMessage>;
+
+  return (
+    <Stack space="space.200">
+      <AssetBar ctx={ctx} assetId={assetId} onSetAsset={setAssetId} />
+      {assetId && <HistoryCard history={history} />}
+      <SopCard sop={sop} checked={checked} onToggle={toggle} />
+      <SignoffCard ctxAsset={assetId} sop={sop} checked={checked} />
+    </Stack>
+  );
+}
+
+ForgeReconciler.render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>,
+);
