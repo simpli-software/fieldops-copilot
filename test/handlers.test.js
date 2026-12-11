@@ -125,12 +125,31 @@ describe('triage-ticket issue key from the Rovo context', () => {
   it('rejects an invalid key from the context the same as an invalid explicit key', async () => {
     const explicit = await actions.triageTicket({ issueKey: 'not a key' }, caller);
     expect(explicit).toEqual({ error: 'Invalid issue key' });
-    for (const bad of ['not a key', 'fleet-1', 'FLEET-1/../x', 42, { key: 'FLEET-1' }]) {
+    const bads = ['not a key', 'fleet-1', 'FLEET-1/../x', 42, { key: 'FLEET-1' }, 'A'.repeat(300), `ABC-1" OR project = "X`, ['FLEET-1'], { toString: () => 'FLEET-1' }];
+    for (const bad of bads) {
+      await expect(actions.triageTicket({ issueKey: bad }, caller)).resolves.toEqual(explicit);
       await expect(actions.triageTicket(inChat(bad), caller)).resolves.toEqual(explicit);
     }
     // An invalid explicit key is not replaced by a valid context key.
     await expect(actions.triageTicket(inChat('FLEET-12', { issueKey: 'bad key' }), caller)).resolves.toEqual(explicit);
     expect(userSvc.triageTicket).not.toHaveBeenCalled();
+  });
+
+  it('does not count a key that only comes through a prototype property', async () => {
+    const want = { error: 'No issue key given and no issue is open. Give an issue key such as FLEET-12.' };
+    const viaProto = (obj) => Object.create(obj);
+    const explicit = viaProto({ issueKey: 'FLEET-1' });
+    const fromContext = { context: { jira: viaProto({ issueKey: 'FLEET-1' }) } };
+    const wholeContext = { context: viaProto({ jira: { issueKey: 'FLEET-1' } }) };
+    for (const payload of [explicit, fromContext, wholeContext]) {
+      await expect(actions.triageTicket(payload, caller)).resolves.toEqual(want);
+    }
+    expect(userSvc.triageTicket).not.toHaveBeenCalled();
+  });
+
+  it('treats an explicit empty key as not given and falls back to the open issue', async () => {
+    await actions.triageTicket(inChat('FLEET-14', { issueKey: '' }), caller);
+    expect(userSvc.triageTicket).toHaveBeenCalledWith({ issueKey: 'FLEET-14' });
   });
 
   it('gives a clear input error when there is neither', async () => {
@@ -160,10 +179,22 @@ describe('triage-ticket issue key from the Rovo context', () => {
     expect(refused.error).toMatch(/Open the FieldOps Copilot panel on any Jira issue once/);
   });
 
-  it('never takes the caller from the context', async () => {
+  it('takes the caller only from the Forge invocation context', async () => {
     userSvc.triageTicket.mockRejectedValue(needsAuth());
-    await actions.triageTicket(inChat('FLEET-12', { context: { jira: { issueKey: 'FLEET-12' }, accountId: 'evil' }, accountId: 'evil' }), caller);
+    const payload = inChat('FLEET-12', { accountId: 'evil' });
+    payload.context.accountId = 'evil';
+    payload.context.jira.accountId = 'evil';
+    payload.context.principal = { accountId: 'evil' };
+    await actions.triageTicket(payload, { principal: { accountId: 'acc-2' }, accountId: 'evil' });
+    expect(serviceAsAppFor).toHaveBeenCalledTimes(1);
     expect(serviceAsAppFor).toHaveBeenCalledWith('acc-2');
+    expect(serviceAsAppFor).not.toHaveBeenCalledWith('evil');
+    expect(appSvc.triageTicket).toHaveBeenCalledWith({ issueKey: 'FLEET-12' });
+
+    // With no principal in the invocation context, a decoy in the payload gives no caller at all.
+    serviceAsAppFor.mockClear();
+    await expect(actions.triageTicket(payload, { accountId: 'evil' })).resolves.toEqual({ error: 'This tool needs a signed-in Atlassian user' });
+    expect(serviceAsAppFor).not.toHaveBeenCalled();
   });
 });
 

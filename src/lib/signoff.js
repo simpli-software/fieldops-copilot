@@ -49,10 +49,9 @@ export const INTERNAL_COMMENT_PROPERTIES = [{ key: 'sd.public.comment', value: {
 
 /**
  * The automatic triage note (Atlassian Document Format). Pure.
- * It carries counts, issue keys and a procedure name and link only. The caller passes the
- * procedure title and url only for a page that has no read restrictions; otherwise
- * `procedure` is { restricted: true } and the note names nothing.
- * note: { assetId, repeat: { count, windowDays, keys } | null, procedure: { title, url } | { restricted: true } | null }
+ * It carries counts and issue keys only. A matching procedure is never named or linked: the note
+ * only says one is available in the panel, which checks each viewer's own permissions.
+ * note: { assetId, repeat: { count, windowDays, keys } | null, procedure: boolean }
  */
 export function buildTriageNoteAdf({ assetId, repeat, procedure }) {
   const strong = [{ type: 'strong' }];
@@ -64,11 +63,8 @@ export function buildTriageNoteAdf({ assetId, repeat, procedure }) {
     ));
     if (repeat.keys.length) content.push(para(text('Earlier tickets: ', strong), text(repeat.keys.join(', '))));
   }
-  if (procedure?.restricted) {
-    content.push(para(text('Procedure: ', strong), text('a matching repair procedure exists in Confluence. Ask your administrator for access.')));
-  } else if (procedure) {
-    const name = procedure.url ? text(procedure.title, [{ type: 'link', attrs: { href: procedure.url } }]) : text(procedure.title);
-    content.push(para(text('Procedure: ', strong), name));
+  if (procedure) {
+    content.push(para(text('Procedure: ', strong), text('a matching repair procedure is available in the FieldOps Copilot panel on this ticket.')));
   }
   content.push(para(text('Posted automatically by FieldOps Copilot when the ticket was created.', [{ type: 'em' }])));
   return { type: 'doc', version: 1, content };

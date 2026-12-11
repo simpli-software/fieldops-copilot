@@ -63,7 +63,7 @@ look like `ABC-123`, ask for it.
    - Parts likely needed (from the procedure and the last technician note)
 6. **Sign-off (write action).** Only when the user confirms the work is done, ask for:
    the technician's name, which steps were completed, and which parts are needed.
-   Show exactly what will be posted, get a clear yes, then call `log-diagnostic-signoff`.
+   Show the ticket key, the technician name, the steps and the parts exactly as they will be sent (the app adds the time and the user's name), get a clear yes, then call `log-diagnostic-signoff`.
    Report the `commentId` and `signedAt`. If `labelsAdded` is false, say so and pass on `labelsNote`. Never call it on your own initiative, and never
    mark a safety step complete unless the user said it was done.
 
