@@ -240,3 +240,11 @@ describe('consent errors in the panel resolver', () => {
     log.mockRestore();
   });
 });
+
+describe('manual procedure search', () => {
+  it('sends the two typed fields to findRepairSop as the user, and nothing else from the payload', async () => {
+    await callResolver('findRepairSop', { assetType: 'forklift', symptom: 'hydraulic leak' });
+    expect(userSvc.findRepairSop).toHaveBeenCalledWith({ assetType: 'forklift', symptom: 'hydraulic leak', text: undefined });
+    expect(serviceAsAppFor).not.toHaveBeenCalled();
+  });
+});

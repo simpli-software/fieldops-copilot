@@ -51,6 +51,17 @@ export function extractAssetId(prefixes, ...texts) {
   return null;
 }
 
+/** Every asset ID in the texts, normalised to PREFIX-NUMBER, without repeats. Same matcher as extractAssetId. */
+export function extractAssetIds(prefixes, ...texts) {
+  const re = new RegExp(assetRe(prefixes ?? DEFAULT_CONFIG.assetPrefixes).source, 'gi');
+  const found = new Set();
+  for (const text of texts) {
+    if (typeof text !== 'string' || !text) continue;
+    for (const m of text.matchAll(re)) found.add(`${m[1].toUpperCase()}-${m[2]}`);
+  }
+  return [...found];
+}
+
 /** Normalise a user-typed asset ID. Returns null if it is not safe to put in JQL. */
 export function normaliseAssetId(input) {
   if (typeof input !== 'string') return null;
@@ -373,6 +384,29 @@ export function summariseHistory(issues, nowMs, { currentKey = null, windowDays 
     tickets: past.slice(0, 10).map(({ key, summary, status, created, resolved }) => ({ key, summary, status, created, resolved: resolved ?? null })),
     lastTechnicianNote: lastNote,
   };
+}
+
+/**
+ * Mean days between failures, from ticket created dates in any order. Needs two valid dates;
+ * otherwise null. It is the span from the first to the last ticket divided by the gaps, so
+ * same-day tickets give a small number (never a division by zero).
+ */
+export function meanDaysBetween(createdDates) {
+  const times = (createdDates ?? []).map((d) => Date.parse(d)).filter(Number.isFinite).sort((a, b) => a - b);
+  if (times.length < 2) return null;
+  return (times[times.length - 1] - times[0]) / (times.length - 1) / DAY_MS;
+}
+
+/**
+ * "about N days between failures (from T tickets)", or null without a figure. Under a day it says
+ * so instead of "0 days". The ticket count is added when given, so the figure is not overstated.
+ */
+export function describeMtbf(days, tickets = null) {
+  if (days === null || days === undefined || !Number.isFinite(days)) return null;
+  const basis = Number.isSafeInteger(tickets) && tickets > 0 ? ` (from ${tickets} ticket${tickets === 1 ? '' : 's'})` : '';
+  if (days < 1) return `less than a day between failures${basis}`;
+  const n = Math.round(days);
+  return `about ${n} day${n === 1 ? '' : 's'} between failures${basis}`;
 }
 
 /** Accept an array, a JSON array string, or a comma/newline separated string. */

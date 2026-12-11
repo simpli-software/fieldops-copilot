@@ -138,3 +138,11 @@ describe('only the trigger can reach the automatic triage path', () => {
     expect(manifest.modules['rovo:mcp'][0].tools).not.toContain('issue-created-fn');
   });
 });
+
+describe('parts used last time is not wired into the trigger path', () => {
+  it('the automatic triage code does not mention the by-asset copy or parts', () => {
+    const src = readFileSync(path.join(root, 'src/lib/auto-triage.js'), 'utf8');
+    expect(src).not.toMatch(/asset-signoffs|partsLastTime|partsNeeded/);
+    expect(readFileSync(path.join(root, 'src/triggers/issue-created.js'), 'utf8')).not.toMatch(/asset-signoffs|partsLastTime/);
+  });
+});

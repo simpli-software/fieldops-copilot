@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
-  adfToText, buildAssetJql, buildSopCql, countHits, extractAssetId, htmlToText, inferAssetType, inferSymptom,
-  isProcedurePage, isValidIssueKey, keywords, normaliseAssetId, normaliseList, parseSop, rankSops, scoreSop,
+  adfToText, buildAssetJql, buildSopCql, countHits, describeMtbf, extractAssetId, extractAssetIds, htmlToText, inferAssetType, inferSymptom,
+  isProcedurePage, isValidIssueKey, keywords, meanDaysBetween, normaliseAssetId, normaliseList, parseSop, rankSops, scoreSop,
   sopQuery, summariseHistory,
 } from '../src/lib/matcher.js';
+
+describe('extractAssetIds', () => {
+  it('finds every tag in every text, normalised, once each, with the same matcher and prefixes', () => {
+    expect(extractAssetIds(undefined, 'Forklift asset 402 towing unit-12', 'also UNIT 12 and bus #7')).toEqual(['ASSET-402', 'UNIT-12', 'BUS-7']);
+    expect(extractAssetIds(['UNIT'], 'ASSET-402 and UNIT-12')).toEqual(['UNIT-12']);
+    expect(extractAssetIds(undefined, null, undefined, 'nothing here')).toEqual([]);
+  });
+});
 
 describe('extractAssetId', () => {
   it.each([
@@ -374,5 +382,47 @@ describe('settings passed as arguments', () => {
     expect(summariseHistory(issues, now, { windowDays: 30, threshold: 2 })).toMatchObject({ failuresInWindow: 2, repeatFailure: true });
     expect(summariseHistory(issues, now, { windowDays: 30, threshold: 3 })).toMatchObject({ failuresInWindow: 2, repeatFailure: false });
     expect(summariseHistory(issues, now, { windowDays: 365, threshold: 3 })).toMatchObject({ failuresInWindow: 3, repeatFailure: true });
+  });
+});
+
+describe('meanDaysBetween and describeMtbf', () => {
+  const day = (n) => `2026-11-${String(n).padStart(2, '0')}T08:00:00Z`;
+  it('needs two tickets', () => {
+    expect(meanDaysBetween([])).toBeNull();
+    expect(meanDaysBetween([day(1)])).toBeNull();
+    expect(meanDaysBetween(undefined)).toBeNull();
+    expect(describeMtbf(null)).toBeNull();
+    expect(describeMtbf(NaN)).toBeNull();
+    expect(describeMtbf(Infinity)).toBeNull();
+    expect(describeMtbf(-Infinity)).toBeNull();
+  });
+  it('is the mean gap between neighbours: two tickets', () => {
+    expect(meanDaysBetween([day(1), day(11)])).toBe(10);
+    expect(describeMtbf(10)).toBe('about 10 days between failures');
+  });
+  it('does not depend on the order of the input', () => {
+    expect(meanDaysBetween([day(21), day(1), day(11)])).toBe(10);
+    expect(meanDaysBetween([day(1), day(2), day(21)])).toBe(10);
+  });
+  it('ignores dates that do not parse', () => {
+    expect(meanDaysBetween([day(1), 'nope', undefined, day(11)])).toBe(10);
+    expect(meanDaysBetween([day(1), 'nope'])).toBeNull();
+  });
+  it('same-day tickets give no division by zero and never "0 days"', () => {
+    const same = meanDaysBetween(['2026-11-01T08:00:00Z', '2026-11-01T08:00:00Z']);
+    expect(same).toBe(0);
+    expect(describeMtbf(same)).toBe('less than a day between failures');
+    expect(describeMtbf(meanDaysBetween(['2026-11-01T08:00:00Z', '2026-11-01T20:00:00Z']))).toBe('less than a day between failures');
+  });
+  it('says how many tickets the figure is based on', () => {
+    expect(describeMtbf(10, 3)).toBe('about 10 days between failures (from 3 tickets)');
+    expect(describeMtbf(1, 2)).toBe('about 1 day between failures (from 2 tickets)');
+    expect(describeMtbf(0.2, 2)).toBe('less than a day between failures (from 2 tickets)');
+    expect(describeMtbf(10, 0)).toBe('about 10 days between failures');
+  });
+  it('uses the singular for one day and rounds', () => {
+    expect(describeMtbf(1)).toBe('about 1 day between failures');
+    expect(describeMtbf(1.4)).toBe('about 1 day between failures');
+    expect(describeMtbf(2.6)).toBe('about 3 days between failures');
   });
 });
