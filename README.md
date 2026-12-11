@@ -121,6 +121,14 @@ forge install --site <your-site>.atlassian.net --product jira -e production
 forge install --site <your-site>.atlassian.net --product confluence -e production
 ```
 
+### Upgrading an existing install
+
+The demo data button added the `write:confluence-content` scope (it creates the sample pages and adds their labels). An install made before that must be upgraded and re-consented:
+
+1. Run `forge deploy` for the environment (add `-e production` for production).
+2. Run `forge install --upgrade --site <your-site>.atlassian.net --product confluence` (and the same with `--product jira`, with the same `-e` flag).
+3. A Jira administrator accepts the new permission when asked. Until then the Load demo data button cannot create pages.
+
 ## Enable the MCP server
 
 A site admin must turn the tools on. External MCP access for Forge apps is in Preview and is off by default.
@@ -181,9 +189,9 @@ Installation link: <paste from Distribution page>
 
 The "Demo data" section of the Get started page creates 4 sample tickets in your project and 2 repair procedure pages in your space. It runs as you, so it needs Jira administrator rights, permission to create issues in that project and permission to add pages to that space. It uses the first issue type in the project that is not a sub-task.
 
-- It is safe to click more than once. An item that already exists is skipped, and an item that is missing its technician comment or labels is completed. If something fails, the page lists what was created and what failed; click again to finish.
-- The tickets are labelled `fieldops-demo`.
-- To remove the demo data: search Jira for the label `fieldops-demo` and delete those tickets, then delete the two pages whose titles start with "SOP:" in your space.
+- It is safe to click more than once. Running it again only adds what is missing: an item that already exists is skipped, and an item that is missing its technician comment or labels is completed. If something fails, the page lists what was created and what failed; click again to finish.
+- The tickets and the pages are labelled `fieldops-demo`. The app only completes a page it created. If a page with the same title already exists in the space and the app did not create it, that page is left unchanged and the result list says so.
+- To remove the demo data: search Jira for the label `fieldops-demo` and delete those tickets, then search your Confluence space for the label `fieldops-demo` and delete those two pages. Both the tickets and the pages carry that label.
 
 The items it creates:
 
@@ -269,12 +277,14 @@ If any field is invalid, the page names the field and saves nothing. Changes app
 | `read:confluence-content.all` | Read SOP page bodies for the steps, safety items and part numbers. |
 | `read:confluence-content.permission` | Check that an MCP caller can read a page before returning it. |
 | `search:confluence` | Run CQL searches to find SOP pages. |
+| `write:confluence-content` | Create the two demo pages and add their labels (Load demo data button only). |
 | `storage:app` | Save checklist ticks and sign-off records in Forge storage. |
 
 What is stored, per issue, in Forge storage:
 
 - the checklist ticks, keyed by issue ID, SOP page ID and a hash of the step text (so an edited page never moves a tick to a different step),
-- an audit copy of the last 20 sign-offs (technician name, submitting user's account ID, steps, parts, time).
+- an audit copy of the last 20 sign-offs (technician name, submitting user's account ID, steps, parts, time),
+- a small record of the demo data the button created (Jira issue keys and Confluence page IDs only, one entry per demo item), so a second click finds them even while search lags.
 
 The app has no external egress. It calls Jira, Confluence and Forge storage only.
 

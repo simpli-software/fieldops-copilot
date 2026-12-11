@@ -12,6 +12,7 @@ Do this before you hit record.
 - Enable the four MCP tools for the installation (see the README, Enable the MCP server). Open the panel on one issue and allow access.
 - Open the app's Get started page as a Jira administrator. In "Demo data", type the project key and the space key, and click Load demo data. Write down the forklift and bus ticket keys the result list shows. Click it a second time and check that every row says "Already there".
 - Wait about a minute for Confluence indexing. Open the forklift ticket and check that the SOP card shows.
+- To remove the demo data afterwards, search Jira and Confluence for the label `fieldops-demo` and delete those tickets and the two pages.
 - Check the repeat-failure alert on the forklift ticket. The demo data has two past ASSET-402 tickets plus the open one, so the alert should read "ASSET-402 has 3 tickets in the last 90 days". Use the count the panel shows in the narration.
 - Create one throwaway ticket with no asset ID in its summary or description. The demo data has no such ticket, and you need it for the Change shot.
 - Do not create the "new ticket" shot ticket before the panel shots: it counts as another ASSET-402 ticket, so the demo forklift ticket would show 4, not 3. Record the panel shots first. The automatic note on the new ticket says 4 (two past, the demo ticket, and the new one). Read the count from the note on screen. To record the shot again, create a fresh ticket.

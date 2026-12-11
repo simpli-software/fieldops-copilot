@@ -51,7 +51,7 @@ export function createAdminApi({ requestJira, requestConfluence, route, storage 
   }
 
   // Demo data: creates tickets and pages as the admin. Admin-only, so it is on this API alone.
-  const seeder = createSeeder({ requestJira, requestConfluence, route });
+  const seeder = createSeeder({ requestJira, requestConfluence, route, storage });
   async function seedDemo(input) {
     await requireAdmin();
     return seeder.seedDemo(input);
