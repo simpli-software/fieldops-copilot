@@ -12,7 +12,7 @@
 //   CONFLUENCE_SPACE_KEY  e.g. OPS
 // Flags: --dry-run prints the plan without calling Atlassian.
 
-import { adf, DEMO_LABEL, sops, tickets } from './demo-data.mjs';
+import { adf, DEMO_LABEL, sops, tickets } from '../src/lib/demo-data.js';
 
 const dryRun = process.argv.includes('--dry-run');
 const env = (k, fallback) => {

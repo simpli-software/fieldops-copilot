@@ -5,6 +5,7 @@
 // user gets the "Allow access" prompt; it never reaches storage either.
 import { loadConfig, saveConfig } from './config.js';
 import { isConsentError } from './errors.js';
+import { createSeeder } from './seed.js';
 import { InputError } from './service.js';
 
 const NOT_ADMIN = 'Only Jira administrators can view or change FieldOps Copilot settings.';
@@ -49,5 +50,12 @@ export function createAdminApi({ requestJira, requestConfluence, route, storage 
     return saved ? { saved: true, config } : { saved: false, errors };
   }
 
-  return { getSettings, saveSettings };
+  // Demo data: creates tickets and pages as the admin. Admin-only, so it is on this API alone.
+  const seeder = createSeeder({ requestJira, requestConfluence, route });
+  async function seedDemo(input) {
+    await requireAdmin();
+    return seeder.seedDemo(input);
+  }
+
+  return { getSettings, saveSettings, seedDemo };
 }

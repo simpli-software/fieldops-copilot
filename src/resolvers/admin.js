@@ -11,4 +11,7 @@ resolver.define('getSettings', () => safely(() => adminApiAsUser().getSettings()
 
 resolver.define('saveSettings', ({ payload }) => safely(() => adminApiAsUser().saveSettings(payload?.config)));
 
+resolver.define('seedDemo', ({ payload }) =>
+  safely(() => adminApiAsUser().seedDemo({ projectKey: payload?.projectKey, spaceKey: payload?.spaceKey })));
+
 export const handler = resolver.getDefinitions();

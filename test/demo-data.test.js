@@ -1,6 +1,6 @@
 // Guards the demo: the seeded content must produce what DEMO_SCRIPT.md shows on screen.
 import { describe, expect, it } from 'vitest';
-import { sops, tickets } from '../scripts/demo-data.mjs';
+import { sops, tickets } from '../src/lib/demo-data.js';
 import { extractAssetId, inferAssetType, inferSymptom, parseSop, rankSops, sopQuery, summariseHistory } from '../src/lib/matcher.js';
 
 const byRef = Object.fromEntries(tickets.map((t) => [t.ref, t]));
