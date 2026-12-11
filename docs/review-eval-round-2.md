@@ -1,6 +1,6 @@
-# Review: evaluation round 2 (PR #6, `git diff e3d3457 753bbf6`)
+# Review: evaluation round 2 (PR #6, `git diff 8a508bd 915bdef`)
 
-Reviewer: sr-developer (independent). Head reviewed: 753bbf6. Gate: `npm run gate` passed
+Reviewer: sr-developer (independent). Head reviewed: 915bdef. Gate: `npm run gate` passed
 (vitest 90/90, offline manifest validation ok, forge client-side lint 0 errors / 0 warnings).
 
 ## Verdict: FIX FIRST
