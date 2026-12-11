@@ -38,6 +38,7 @@ const NO_PROCEDURE_NEXT_STEP =
 const PROCEDURE_SEARCH_FAILED_NEXT_STEP =
   'The procedure search failed, so it is not known whether a procedure exists. Try again, or check that you can read the Confluence space.';
 
+const PAGE_PERMISSION_CHECK = /^(Page permission|Permission) check failed/;
 const ID_RE = /^\d{1,18}$/;
 const ITEM_RE = /^[sp]-[a-z0-9]{1,13}(-\d{1,3})?$/;
 const ACCOUNT_RE = /^[a-zA-Z0-9:_-]{1,128}$/;
@@ -290,6 +291,9 @@ export function createService({ requestJira, requestConfluence, route, storage, 
     try {
       ({ matches } = await findRepairSop({ assetType: ctx.assetType, symptom: ctx.symptom, text: ctx.summary }));
     } catch (err) {
+      // Access signals belong to the MCP actions, which retry as the app on a 401 and turn a refused
+      // page permission check (401 or 403) into the grant-access reply (same test as src/mcp/actions.js).
+      if (err instanceof HttpError && (err.status === 401 || (err.status === 403 && PAGE_PERMISSION_CHECK.test(err.message)))) throw err;
       if (err instanceof HttpError) {
         // A failed or unreadable Confluence reply (including no access) must not hide a good history,
         // and must not read as "no procedure": a separate state.
