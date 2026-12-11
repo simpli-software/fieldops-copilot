@@ -205,6 +205,18 @@ describe('sign-off consequences in the panel', () => {
     expect(texts(root)).toContain('Search procedures');
   });
 
+  it('puts the left-open banner above everything else, from the stored state', async () => {
+    fakeResolver({ getOpenState: () => ({
+      status: 'recorded',
+      options: [{ id: 'other', label: 'Other' }],
+      state: { states: ['other'], stateLabels: ['Asset tagged out of service'], note: '', nextStep: 'Call Sam', name: 'Ana', recordedAt: '2026-12-10T09:00:00.000Z' },
+    }) });
+    const out = texts(await mount());
+    expect(out).toContain('Left open on this ticket');
+    expect(out.indexOf('Left open on this ticket')).toBeLessThan(out.indexOf('Asset history'));
+    expect(out).toContain('Leaving this job unfinished');
+  });
+
   it('does not show the search box while a procedure is matched', async () => {
     fakeResolver();
     expect(texts(await mount())).not.toContain('Search procedures');

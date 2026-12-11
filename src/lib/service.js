@@ -16,18 +16,24 @@ import {
 import { loadConfig } from './config.js';
 import { buildHandover, normaliseIssue, normaliseSinceHours, NO_PROJECT, signoffTargets } from './handover.js';
 import { HttpError, issueList, json, JSON_HEADERS, list } from './http.js';
+import {
+  buildOpenStateAdf, buildOpenStateRecord, buildRestoredAdf, CLEAR_AGAIN, COMMENT_REFUSED, LABEL_LEFT_OPEN, LABEL_NOTE_ADD, LABEL_NOTE_REMOVE,
+  NO_RECORD_TEXT, OPEN_STATE_PREFIX, openStateKey, readOpenState, RECORD_AGAIN, STATES, UNREAD_TEXT, validateOpenState, validateRestore,
+} from './open-state.js';
 import { buildSignoffAdf, buildSignoffRecord, INTERNAL_COMMENT_PROPERTIES } from './signoff.js';
 
 const MAX_SIGNOFFS_KEPT = 20;
 const TECH_MAX = 100;
 const SEARCH_MAX = 50;
 const HANDOVER_SEARCH_MAX = 100;
+const LEFT_OPEN_RECORDS_MAX = 1000; // what storage.listPrefix returns at most
 const HANDOVER_FIELDS = ['summary', 'description', 'status', 'created', 'resolutiondate', 'labels', 'assignee', 'project'];
 const SOP_RESULTS = 3;
 const SOP_CANDIDATES_CHECKED = 10;
 const MAX_ASSET_SIGNOFFS_KEPT = 10;
 export const LABEL_SIGNED_OFF = 'oldhand-signed-off';
 export const LABEL_PARTS_NEEDED = 'parts-needed';
+export { LABEL_LEFT_OPEN };
 const LABELS_NO_EDIT = 'The sign-off comment was posted, but you cannot edit this issue, so the labels were not added.';
 const LABELS_REFUSED = 'The sign-off comment was posted, but Jira would not accept the labels (the Labels field may be missing from this issue\'s screen).';
 const LABELS_FAILED = 'The sign-off comment was posted, but the labels could not be added.';
@@ -397,25 +403,161 @@ export function createService({ requestJira, requestConfluence, route, storage, 
    */
   async function addSignoffLabels(issueId, partsRequested) {
     const names = partsRequested ? [LABEL_SIGNED_OFF, LABEL_PARTS_NEEDED] : [LABEL_SIGNED_OFF];
+    return changeLabels(issueId, names.map((add) => ({ add })), { noEdit: LABELS_NO_EDIT, refused: LABELS_REFUSED, failed: LABELS_FAILED }, 'sign-off labels not added');
+  }
+
+  /** The label call shared by the sign-off and the left-open state: best effort, one note per failure. */
+  async function changeLabels(issueId, operations, notes, logText) {
     try {
       if (actor && !(await allowedIssueIds(['EDIT_ISSUES'], [issueId])).has(issueId)) {
-        return { labelsAdded: false, labelsNote: LABELS_NO_EDIT };
+        return { labelsAdded: false, labelsNote: notes.noEdit };
       }
       await json(
         await requestJira(route`/rest/api/3/issue/${issueId}`, {
           method: 'PUT',
           headers: JSON_HEADERS,
-          body: JSON.stringify({ update: { labels: names.map((add) => ({ add })) } }),
+          body: JSON.stringify({ update: { labels: operations } }),
         }),
         'Adding labels',
       );
       return { labelsAdded: true };
     } catch (err) {
-      console.error(`Old Hand sign-off labels not added: ${err instanceof HttpError ? err.message : (err?.name ?? 'Error')}`);
-      if (err instanceof HttpError && (err.status === 401 || err.status === 403)) return { labelsAdded: false, labelsNote: LABELS_NO_EDIT };
-      if (err instanceof HttpError && (err.status === 400 || err.status === 404)) return { labelsAdded: false, labelsNote: LABELS_REFUSED };
-      return { labelsAdded: false, labelsNote: LABELS_FAILED };
+      console.error(`Old Hand ${logText}: ${err instanceof HttpError ? err.message : (err?.name ?? 'Error')}`);
+      if (err instanceof HttpError && (err.status === 401 || err.status === 403)) return { labelsAdded: false, labelsNote: notes.noEdit };
+      if (err instanceof HttpError && (err.status === 400 || err.status === 404)) return { labelsAdded: false, labelsNote: notes.refused };
+      return { labelsAdded: false, labelsNote: notes.failed };
     }
+  }
+
+  const accountOf = (given) => {
+    const id = actor?.accountId ?? given;
+    return typeof id === 'string' && ACCOUNT_RE.test(id) ? id : null;
+  };
+
+  /** The internal comment of a left-open note. Jira decides who may comment: a refusal is final and nothing else is done. */
+  async function postHandoverComment(issueId, body) {
+    try {
+      return await json(
+        await requestJira(route`/rest/api/3/issue/${issueId}/comment`, {
+          method: 'POST',
+          headers: JSON_HEADERS,
+          body: JSON.stringify({ body, properties: INTERNAL_COMMENT_PROPERTIES }),
+        }),
+        'Posting comment',
+      );
+    } catch (err) {
+      if (err instanceof HttpError && [401, 403, 404].includes(err.status)) throw new InputError(COMMENT_REFUSED);
+      throw err;
+    }
+  }
+
+  /**
+   * What the panel shows for one issue: none, recorded, or unreadable (never "none" for a record
+   * that could not be read). As the app the caller must be able to browse the issue.
+   */
+  async function getOpenState(issueId) {
+    const id = String(issueId ?? '');
+    if (!ID_RE.test(id)) throw new InputError('Invalid issue');
+    if (actor && !(await allowedIssueIds(['BROWSE_PROJECTS'], [id])).has(id)) throw new InputError(NOT_FOUND_READ);
+    const unreadable = { status: 'unreadable', text: UNREAD_TEXT, options: STATES };
+    let value;
+    try {
+      value = await storage.get(openStateKey(id));
+    } catch (err) {
+      console.error(`Old Hand left-open record not read: ${err?.name ?? 'Error'}`);
+      return unreadable;
+    }
+    if (value === undefined || value === null) return { status: 'none', text: NO_RECORD_TEXT, options: STATES };
+    const state = readOpenState(value);
+    return state ? { status: 'recorded', state, options: STATES } : unreadable;
+  }
+
+  /**
+   * Order: comment (the permission gate; a refusal stores nothing and changes no label), then the
+   * record, then the label (best effort). A record that fails to save after the comment is an error
+   * telling the user to record it again: a second comment is accepted, a missing record is not.
+   */
+  async function recordOpenState({ issueKey, states, note, nextStep, name, actorAccountId = null }) {
+    if (!isValidIssueKey(issueKey)) throw new InputError('Invalid issue key');
+    const v = validateOpenState({ states, note, nextStep, name });
+    if (v.error) throw new InputError(v.error);
+    const issue = await resolveIssueForComment(issueKey);
+    const record = buildOpenStateRecord({ issueId: issue.id, issueKey: issue.key, ...v, accountId: accountOf(actorAccountId), at: new Date(now()).toISOString() });
+    await postHandoverComment(issue.id, buildOpenStateAdf(record));
+    try {
+      await storage.set(openStateKey(issue.id), record);
+    } catch (err) {
+      console.error(`Old Hand left-open record not saved: ${err?.name ?? 'Error'}`);
+      throw new InputError(RECORD_AGAIN);
+    }
+    const { labelsAdded, labelsNote } = await changeLabels(issue.id, [{ add: LABEL_LEFT_OPEN }], LABEL_NOTE_ADD, 'left-open label not added');
+    return { ok: true, issueKey: issue.key, state: readOpenState(record), labelChanged: labelsAdded, ...(labelsNote && { labelsNote }) };
+  }
+
+  /** Same order as recording. A failed clear leaves the record, so the state stays listed. */
+  async function clearOpenState({ issueKey, reason, actorAccountId = null }) {
+    if (!isValidIssueKey(issueKey)) throw new InputError('Invalid issue key');
+    const v = validateRestore({ reason });
+    if (v.error) throw new InputError(v.error);
+    const issue = await resolveIssueForComment(issueKey);
+    await postHandoverComment(issue.id, buildRestoredAdf({ reason: v.reason, accountId: accountOf(actorAccountId), at: new Date(now()).toISOString() }));
+    try {
+      await storage.delete(openStateKey(issue.id));
+    } catch (err) {
+      console.error(`Old Hand left-open record not cleared: ${err?.name ?? 'Error'}`);
+      throw new InputError(CLEAR_AGAIN);
+    }
+    const { labelsAdded, labelsNote } = await changeLabels(issue.id, [{ remove: LABEL_LEFT_OPEN }], LABEL_NOTE_REMOVE, 'left-open label not removed');
+    return { ok: true, issueKey: issue.key, cleared: true, labelChanged: labelsAdded, ...(labelsNote && { labelsNote }) };
+  }
+
+  /**
+   * Input for the handover's "Left open" section. Records come from a storage prefix query and, for
+   * open tickets that carry the label, a direct read, so a slow index or a missing label alone hides
+   * nothing. A record counts only for an issue in the caller's own list: those already listed, plus
+   * (one more search in the same project) the issues the other records belong to, which as the app
+   * pass the per-caller browse check too. Any read that could hide a state sets `incomplete`.
+   */
+  async function readLeftOpen({ projectKey, lists, assetPrefixes, search }) {
+    const records = new Map();
+    let incomplete = false;
+    try {
+      const entries = await storage.listPrefix(OPEN_STATE_PREFIX);
+      if (entries.length >= LEFT_OPEN_RECORDS_MAX) incomplete = true;
+      for (const { key, value } of entries) {
+        const id = key.slice(OPEN_STATE_PREFIX.length);
+        if (ID_RE.test(id)) records.set(id, { ok: true, value });
+      }
+    } catch (err) {
+      incomplete = true;
+      console.error(`Old Hand handover left-open records not listed: ${err?.name ?? 'Error'}`);
+    }
+    await Promise.all(lists.open.filter((i) => i.labelled && !records.has(i.id)).map(async (i) => {
+      try {
+        records.set(i.id, { ok: true, value: await storage.get(openStateKey(i.id)) });
+      } catch (err) {
+        records.set(i.id, { ok: false });
+        console.error(`Old Hand handover left-open record not read: ${err?.name ?? 'Error'}`);
+      }
+    }));
+    const issues = new Map([...lists.open, ...lists.window].map((i) => [i.id, i]));
+    const unknown = [...records.keys()].filter((id) => !issues.has(id));
+    if (unknown.length > HANDOVER_SEARCH_MAX) incomplete = true;
+    if (unknown.length) {
+      try {
+        const hit = await search(`project = "${projectKey}" AND id in (${unknown.slice(0, HANDOVER_SEARCH_MAX).join(',')}) ORDER BY created DESC`);
+        let found = hit.raw.map((r) => normaliseIssue(r, projectKey, assetPrefixes)).filter(Boolean);
+        if (actor) {
+          const allowed = await allowedIssueIds(['BROWSE_PROJECTS'], found.map((i) => i.id));
+          found = found.filter((i) => allowed.has(i.id));
+        }
+        for (const i of found) issues.set(i.id, i);
+      } catch (err) {
+        incomplete = true;
+        console.error(`Old Hand handover left-open tickets not confirmed: ${err instanceof HttpError ? err.message : (err?.name ?? 'Error')}`);
+      }
+    }
+    return { issues: [...issues.values()], records, incomplete };
   }
 
   /**
@@ -469,6 +611,8 @@ export function createService({ requestJira, requestConfluence, route, storage, 
       }
     }));
 
+    const leftOpen = await readLeftOpen({ projectKey, lists, assetPrefixes, search });
+
     return buildHandover({
       projectKey,
       nowMs,
@@ -477,8 +621,9 @@ export function createService({ requestJira, requestConfluence, route, storage, 
       open: { issues: lists.open, truncated: open.truncated },
       window: { issues: lists.window, truncated: window.truncated },
       signoffs,
+      leftOpen,
     });
   }
 
-  return { getIssueContext, getAssetHistory, findRepairSop, triageTicket, getChecklist, setChecklistItem, logDiagnosticSignoff, getShiftHandover };
+  return { getIssueContext, getAssetHistory, findRepairSop, triageTicket, getChecklist, setChecklistItem, logDiagnosticSignoff, getShiftHandover, getOpenState, recordOpenState, clearOpenState };
 }

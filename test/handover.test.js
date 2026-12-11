@@ -65,11 +65,9 @@ describe('normaliseIssue', () => {
 });
 
 describe('buildHandover: shape and order', () => {
-  it('gives the sections in a fixed order, with no left-open section at this step', () => {
+  it('gives the sections in a fixed order, left open first', () => {
     const r = build({ open: [issue({ summary: 'ASSET-1 leak' })] });
-    expect(Object.keys(r)).toEqual(['projectKey', 'computedAt', 'notice', 'sinceHours', 'repeatFailures', 'waitingOnParts', 'inFlight', 'sinceLastShift', 'firstThing', 'truncated']);
-    expect(r).not.toHaveProperty('leftOpen');
-    expect(JSON.stringify(r)).not.toMatch(/left open/i);
+    expect(Object.keys(r)).toEqual(['projectKey', 'computedAt', 'notice', 'sinceHours', 'leftOpen', 'repeatFailures', 'waitingOnParts', 'inFlight', 'sinceLastShift', 'firstThing', 'truncated']);
   });
   it('carries the time it was computed and the record-as-of line', () => {
     const r = build({ open: [issue()] });

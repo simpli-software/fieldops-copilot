@@ -10,6 +10,9 @@ const makeSvc = () => ({
   setChecklistItem: vi.fn(async () => ({ ok: true })),
   logDiagnosticSignoff: vi.fn(async (a) => a),
   getShiftHandover: vi.fn(async (a) => a),
+  getOpenState: vi.fn(async (a) => ({ status: 'none', id: a })),
+  recordOpenState: vi.fn(async (a) => a),
+  clearOpenState: vi.fn(async (a) => a),
 });
 let userSvc;
 let appSvc;
@@ -46,6 +49,32 @@ describe('panel resolver', () => {
     await callResolver('signOff', { issueKey: 'HR-1', technician: 'Ana', completedSteps: ['a'], actorAccountId: 'evil' });
     expect(userSvc.logDiagnosticSignoff).toHaveBeenCalledWith(expect.objectContaining({ issueKey: 'FLEET-9', source: 'panel', actorAccountId: 'acc-1' }));
     expect(serviceAsAppFor).not.toHaveBeenCalled();
+  });
+});
+
+describe('panel resolver: left-open state', () => {
+  it('takes the issue and the person from the Forge context, never the payload', async () => {
+    const evil = { issueKey: 'HR-1', issueId: '999', accountId: 'evil', actorAccountId: 'evil', key: 'HR-1', id: '999' };
+    await callResolver('getOpenState', evil);
+    expect(userSvc.getOpenState).toHaveBeenCalledWith('10042');
+    await callResolver('recordOpenState', { ...evil, states: ['other'], note: 'n', nextStep: 's', name: 'Ana' });
+    expect(userSvc.recordOpenState).toHaveBeenCalledWith({ issueKey: 'FLEET-9', states: ['other'], note: 'n', nextStep: 's', name: 'Ana', actorAccountId: 'acc-1' });
+    await callResolver('clearOpenState', { ...evil, reason: 'Cover refitted' });
+    expect(userSvc.clearOpenState).toHaveBeenCalledWith({ issueKey: 'FLEET-9', reason: 'Cover refitted', actorAccountId: 'acc-1' });
+    expect(serviceAsAppFor).not.toHaveBeenCalled();
+  });
+  it('shows an input error and hides any other error', async () => {
+    userSvc.recordOpenState.mockRejectedValue(new InputError('Your name is required'));
+    await expect(callResolver('recordOpenState', {})).resolves.toEqual({ error: 'Your name is required' });
+    userSvc.clearOpenState.mockRejectedValue(new Error('boom with secret'));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(callResolver('clearOpenState', {})).resolves.toEqual(GENERIC);
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/secret/);
+    log.mockRestore();
+  });
+  it('adds no write tool to the agent or the MCP server', () => {
+    expect(Object.keys(actions).sort()).not.toContain('recordOpenState');
+    expect(Object.keys(actions).join(',')).not.toMatch(/OpenState/);
   });
 });
 

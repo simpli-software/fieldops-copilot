@@ -1149,3 +1149,344 @@ describe('a malformed search reply is a failed read, never an empty result', () 
     expect(await svc.findRepairSop({ assetType: 'forklift', symptom: 'leak' })).toMatchObject({ matches: [] });
   });
 });
+
+describe('left-open state', () => {
+  const FORM = { issueKey: 'FLEET-9', states: ['lockout-applied', 'stored-energy'], note: 'Hoist cover off', nextStep: 'Refit the cover', name: ' Ana  Reyes ', actorAccountId: CALLER };
+  const calls = (requestJira, test) => requestJira.mock.calls.filter(([p, init]) => test(p, init?.method ?? 'GET'));
+  const comments = (r) => calls(r, (p) => p.endsWith('/comment'));
+  const labelCalls = (r) => calls(r, (p, m) => m === 'PUT');
+  const quiet = () => vi.spyOn(console, 'error').mockImplementation(() => {});
+
+  describe('recording', () => {
+    it('posts one internal comment, saves the record, then adds the label, in that order', async () => {
+      const requestJira = jiraSite({ issues: issue9 });
+      const { svc, storage } = make({ requestJira });
+      const order = [];
+      requestJira.mockImplementation(((impl) => async (p, init) => { order.push(init?.method === 'PUT' ? 'label' : p.endsWith('/comment') ? 'comment' : 'other'); return impl(p, init); })(requestJira.getMockImplementation()));
+      const set = storage.set;
+      storage.set = async (k, v) => { order.push('store'); return set(k, v); };
+      const r = await svc.recordOpenState(FORM);
+      expect(order.filter((o) => o !== 'other')).toEqual(['comment', 'store', 'label']);
+      expect(r).toMatchObject({ ok: true, issueKey: 'FLEET-9', labelChanged: true, state: { states: ['lockout-applied', 'stored-energy'], name: 'Ana Reyes', recordedAt: '2026-12-10T12:00:00.000Z' } });
+      const [path, init] = comments(requestJira)[0];
+      expect(path).toBe('/rest/api/3/issue/10042/comment');
+      const body = JSON.parse(init.body);
+      expect(body.properties).toEqual([{ key: 'sd.public.comment', value: { internal: true } }]);
+      expect(body.body.content[0].content[0].text).toBe('Old Hand handover note');
+      expect(comments(requestJira)).toHaveLength(1);
+      const [lp, linit] = labelCalls(requestJira)[0];
+      expect(lp).toBe('/rest/api/3/issue/10042');
+      expect(JSON.parse(linit.body)).toEqual({ update: { labels: [{ add: 'oldhand-left-open' }] } });
+      expect(await storage.get('open-state:10042')).toEqual({
+        issueId: '10042', issueKey: 'FLEET-9', states: ['lockout-applied', 'stored-energy'], note: 'Hoist cover off', nextStep: 'Refit the cover', name: 'Ana Reyes', accountId: CALLER, recordedAt: '2026-12-10T12:00:00.000Z',
+      });
+    });
+
+    it.each([['no state', { states: [] }], ['an unknown state', { states: ['safe'] }], ['no name', { name: ' ' }], ['a long note', { note: 'x'.repeat(301) }], ['a long next step', { nextStep: 'x'.repeat(201) }]])('refuses %s before any call', async (_n, over) => {
+      const requestJira = jiraSite({ issues: issue9 });
+      const { svc, storage } = make({ requestJira });
+      await expect(svc.recordOpenState({ ...FORM, ...over })).rejects.toBeInstanceOf(InputError);
+      expect(requestJira).not.toHaveBeenCalled();
+      expect(storage._m.size).toBe(0);
+    });
+    it('refuses a bad issue key before any call', async () => {
+      const { svc, requestJira } = make();
+      await expect(svc.recordOpenState({ ...FORM, issueKey: '../x' })).rejects.toThrow('Invalid issue key');
+      expect(requestJira).not.toHaveBeenCalled();
+    });
+
+    it.each([401, 403, 404])('a refused comment (%i) stores nothing and makes no label call', async (status) => {
+      const requestJira = jiraSite({ issues: issue9, commentStatus: status });
+      const { svc, storage } = make({ requestJira });
+      await expect(svc.recordOpenState(FORM)).rejects.toThrow('you do not have permission to comment on it. Nothing was recorded');
+      expect(storage._m.size).toBe(0);
+      expect(labelCalls(requestJira)).toHaveLength(0);
+    });
+    it('a server error on the comment stores nothing and makes no label call', async () => {
+      const requestJira = jiraSite({ issues: issue9, commentStatus: 500 });
+      const { svc, storage } = make({ requestJira });
+      await expect(svc.recordOpenState(FORM)).rejects.toThrow('Posting comment failed with HTTP 500');
+      expect(storage._m.size).toBe(0);
+      expect(labelCalls(requestJira)).toHaveLength(0);
+    });
+
+    it('storage failing after the comment says to record it again, with no label call and no free text in the log', async () => {
+      const log = quiet();
+      const requestJira = jiraSite({ issues: issue9 });
+      const { svc, storage } = make({ requestJira });
+      storage.set = async () => { throw Object.assign(new Error('disk said Ana Reyes Hoist cover off'), { name: 'KvsError' }); };
+      const err = await svc.recordOpenState(FORM).catch((e) => e);
+      expect(err).toBeInstanceOf(InputError);
+      expect(err.message).toMatch(/could not be saved for the shift handover\. Record it again/);
+      expect(comments(requestJira)).toHaveLength(1);
+      expect(labelCalls(requestJira)).toHaveLength(0);
+      expect(await safely(() => svc.recordOpenState(FORM))).toEqual({ error: err.message });
+      expect(JSON.stringify(log.mock.calls)).not.toMatch(/Ana|Hoist|Refit|disk said/);
+      log.mockRestore();
+    });
+
+    it.each([[403, /cannot edit this issue, so the label was not added/], [400, /Jira would not accept the label/], [500, /label could not be added/]])('a label failure (%i) still succeeds with the label note', async (labelStatus, note) => {
+      const log = quiet();
+      const { svc, storage } = make({ requestJira: jiraSite({ issues: issue9, labelStatus }) });
+      const r = await svc.recordOpenState(FORM);
+      expect(r).toMatchObject({ ok: true, labelChanged: false });
+      expect(r.labelsNote).toMatch(note);
+      expect(await storage.get('open-state:10042')).toBeDefined();
+      expect(JSON.stringify(log.mock.calls)).not.toMatch(/Ana|Hoist|Refit/);
+      log.mockRestore();
+    });
+
+    it('as the app: needs browse and comment for the caller, and edit for the label', async () => {
+      const requestJira = jiraSite({ issues: issue9, browse: ['10042'], comment: ['10042'], edit: [] });
+      const { svc, storage } = make({ requestJira, actor: { accountId: CALLER } });
+      const r = await svc.recordOpenState({ ...FORM, actorAccountId: 'someone-else' });
+      expect(r).toMatchObject({ ok: true, labelChanged: false });
+      expect(r.labelsNote).toMatch(/cannot edit this issue/);
+      expect(labelCalls(requestJira)).toHaveLength(0);
+      expect((await storage.get('open-state:10042')).accountId).toBe(CALLER);
+      const denied = jiraSite({ issues: issue9, browse: ['10042'], comment: [] });
+      const d = make({ requestJira: denied, actor: { accountId: CALLER } });
+      await expect(d.svc.recordOpenState(FORM)).rejects.toThrow('Issue not found, or you do not have permission to comment on it');
+      expect(comments(denied)).toHaveLength(0);
+      expect(d.storage._m.size).toBe(0);
+    });
+
+    it('keeps a second record on the same ticket as one record (the newest)', async () => {
+      const { svc, storage } = make({ requestJira: jiraSite({ issues: issue9 }) });
+      await svc.recordOpenState(FORM);
+      await svc.recordOpenState({ ...FORM, states: ['other'], note: 'Second' });
+      expect([...storage._m.keys()]).toEqual(['open-state:10042']);
+      expect((await storage.get('open-state:10042')).note).toBe('Second');
+    });
+  });
+
+  describe('clearing', () => {
+    const seeded = async (opts = {}) => {
+      const requestJira = jiraSite({ issues: issue9, ...opts });
+      const m = make({ requestJira });
+      await m.svc.recordOpenState(FORM);
+      requestJira.mockClear();
+      return { ...m, requestJira };
+    };
+    it('needs a statement of what was done and makes no call without it', async () => {
+      const { svc, requestJira, storage } = await seeded();
+      await expect(svc.clearOpenState({ issueKey: 'FLEET-9', reason: '  ' })).rejects.toThrow(/what was done/i);
+      expect(requestJira).not.toHaveBeenCalled();
+      expect(await storage.get('open-state:10042')).toBeDefined();
+    });
+    it('posts a second comment, deletes the record, then removes the label, in that order', async () => {
+      const { svc, requestJira, storage } = await seeded();
+      const order = [];
+      requestJira.mockImplementation(((impl) => async (p, init) => { order.push(init?.method === 'PUT' ? 'label' : p.endsWith('/comment') ? 'comment' : 'other'); return impl(p, init); })(requestJira.getMockImplementation()));
+      const del = storage.delete;
+      storage.delete = async (k) => { order.push('delete'); return del(k); };
+      const r = await svc.clearOpenState({ issueKey: 'FLEET-9', reason: ' Cover refitted ', actorAccountId: CALLER });
+      expect(order.filter((o) => o !== 'other')).toEqual(['comment', 'delete', 'label']);
+      expect(r).toMatchObject({ ok: true, cleared: true, labelChanged: true });
+      expect(JSON.stringify(JSON.parse(comments(requestJira)[0][1].body).body)).toContain('Cover refitted');
+      expect(JSON.parse(labelCalls(requestJira)[0][1].body)).toEqual({ update: { labels: [{ remove: 'oldhand-left-open' }] } });
+      expect(storage._m.size).toBe(0);
+    });
+    it('a refused comment leaves the record and makes no label call', async () => {
+      const requestJira = jiraSite({ issues: issue9 });
+      const { svc, storage } = make({ requestJira });
+      await svc.recordOpenState(FORM);
+      requestJira.mockClear();
+      const denied = make({ requestJira: jiraSite({ issues: issue9, commentStatus: 403 }), storage });
+      await expect(denied.svc.clearOpenState({ issueKey: 'FLEET-9', reason: 'Done' })).rejects.toThrow('Nothing was recorded');
+      expect(await storage.get('open-state:10042')).toBeDefined();
+      expect(labelCalls(denied.requestJira)).toHaveLength(0);
+    });
+    it('a failed clear leaves the record, says so, and leaves the label', async () => {
+      const log = quiet();
+      const { svc, requestJira, storage } = await seeded();
+      storage.delete = async () => { throw new Error('nope'); };
+      const err = await svc.clearOpenState({ issueKey: 'FLEET-9', reason: 'Cover refitted' }).catch((e) => e);
+      expect(err).toBeInstanceOf(InputError);
+      expect(err.message).toMatch(/still listed/);
+      expect(await storage.get('open-state:10042')).toBeDefined();
+      expect(labelCalls(requestJira)).toHaveLength(0);
+      log.mockRestore();
+    });
+    it('a label failure still clears, with the label note', async () => {
+      const log = quiet();
+      const { svc, storage } = make({ requestJira: jiraSite({ issues: issue9, labelStatus: 403 }) });
+      await svc.recordOpenState(FORM);
+      const r = await svc.clearOpenState({ issueKey: 'FLEET-9', reason: 'Cover refitted' });
+      expect(r).toMatchObject({ ok: true, cleared: true, labelChanged: false });
+      expect(r.labelsNote).toMatch(/label was not removed/);
+      expect(storage._m.size).toBe(0);
+      log.mockRestore();
+    });
+  });
+
+  describe('getOpenState', () => {
+    it('is none, recorded or unreadable, never none for a record it could not read', async () => {
+      const log = quiet();
+      const { svc, storage } = make();
+      expect(await svc.getOpenState('10042')).toMatchObject({ status: 'none', text: 'No left-open state is recorded in Old Hand. This is a record, not an inspection.' });
+      storage._m.set('open-state:10042', { issueId: '10042', states: ['other'], note: '', nextStep: '', name: 'Ana', accountId: CALLER, recordedAt: '2026-12-10T09:00:00Z' });
+      const rec = await svc.getOpenState('10042');
+      expect(rec).toMatchObject({ status: 'recorded', state: { name: 'Ana', stateLabels: ['Other'] } });
+      expect(JSON.stringify(rec)).not.toContain(CALLER);
+      storage._m.set('open-state:10042', 'garbage');
+      expect(await svc.getOpenState('10042')).toMatchObject({ status: 'unreadable' });
+      storage.get = async () => { throw new Error('x'); };
+      expect(await svc.getOpenState('10042')).toMatchObject({ status: 'unreadable' });
+      log.mockRestore();
+    });
+    it('refuses a bad id, and as the app a caller who cannot browse the issue', async () => {
+      await expect(make().svc.getOpenState('abc')).rejects.toThrow('Invalid issue');
+      const m = make({ requestJira: jiraSite({ browse: [] }), actor: { accountId: CALLER } });
+      m.storage._m.set('open-state:10042', { states: ['other'], name: 'Ana', recordedAt: '2026-12-10T09:00:00Z' });
+      await expect(m.svc.getOpenState('10042')).rejects.toThrow('Issue not found, or you do not have permission to view it');
+    });
+  });
+
+  describe('in the shift handover', () => {
+    const hit = (id, o = {}) => ({
+      id: String(id), key: `FLEET-${id}`,
+      fields: { project: { key: o.project ?? 'FLEET' }, summary: 'Something broke', description: null, status: { name: 'To Do' }, assignee: null, created: o.created ?? '2026-12-08T09:00:00Z', resolutiondate: o.resolved ?? null, labels: o.labels ?? [] },
+    });
+    const stored = (o = {}) => ({ issueId: '1', issueKey: 'STALE-1', states: ['tagged-out'], note: 'Seal off', nextStep: 'Refit', name: 'Ana', accountId: CALLER, recordedAt: '2026-12-09T09:00:00Z', ...o });
+    // open: the open-ticket search; window: the repeat window; byId: every issue Jira would return for an id search.
+    function site({ open = [], window = open, byId = [], browse = null, idSearchStatus = null } = {}) {
+      return vi.fn(async (path, init) => {
+        if (path.startsWith('/rest/api/3/permissions/check')) {
+          const body = JSON.parse(init.body);
+          return ok({ projectPermissions: body.projectPermissions.map((pp) => ({ permission: pp.permissions[0], issues: pp.issues.filter((id) => browse === null || browse.includes(String(id))) })) });
+        }
+        if (path === '/rest/api/3/search/jql') {
+          const { jql } = JSON.parse(init.body);
+          if (jql.includes(' id in (')) {
+            if (idSearchStatus) return fail(idSearchStatus);
+            const ids = jql.match(/id in \(([^)]*)\)/)[1].split(',');
+            return ok({ issues: byId.filter((h) => ids.includes(h.id)) });
+          }
+          return ok({ issues: jql.includes('statusCategory != Done') ? open : window });
+        }
+        throw new Error(`unexpected ${path}`);
+      });
+    }
+    const run = async (requestJira, records = {}, extra = {}) => {
+      const m = make({ requestJira, ...extra });
+      for (const [id, v] of Object.entries(records)) m.storage._m.set(`open-state:${id}`, v);
+      return { ...m, r: await m.svc.getShiftHandover({ projectKey: 'FLEET' }) };
+    };
+
+    it('lists a state first, with the live key, and makes only the two searches when nothing else is needed', async () => {
+      const requestJira = site({ open: [hit(1), hit(2)] });
+      const { r } = await run(requestJira, { 1: stored() });
+      expect(Object.keys(r).slice(3, 6)).toEqual(['sinceHours', 'leftOpen', 'repeatFailures']);
+      expect(r.leftOpen.items).toEqual([expect.objectContaining({ key: 'FLEET-1', states: ['Asset tagged out of service'], note: 'Seal off', recordedBy: 'Ana' })]);
+      expect(JSON.stringify(r)).not.toMatch(/STALE-1/);
+      expect(r.firstThing.key).toBe('FLEET-1');
+      expect(requestJira.mock.calls.filter(([p]) => p === '/rest/api/3/search/jql')).toHaveLength(2);
+    });
+    it('lists a closed ticket with an uncleared state, confirmed by one more search in the same project', async () => {
+      const closed = hit(5, { resolved: '2026-12-09T09:00:00Z', created: '2026-06-01T09:00:00Z' });
+      const requestJira = site({ open: [hit(1)], byId: [closed] });
+      const { r } = await run(requestJira, { 5: stored() });
+      expect(r.leftOpen.items).toEqual([expect.objectContaining({ key: 'FLEET-5', closed: true })]);
+      const searches = requestJira.mock.calls.filter(([p]) => p === '/rest/api/3/search/jql').map(([, i]) => JSON.parse(i.body).jql);
+      expect(searches).toHaveLength(3);
+      expect(searches[2]).toBe('project = "FLEET" AND id in (5) ORDER BY created DESC');
+    });
+    it('lists a state on a project with no open or recent tickets, not the empty text', async () => {
+      const { r } = await run(site({ open: [], window: [], byId: [hit(5, { resolved: '2026-06-01T09:00:00Z', created: '2026-01-01T09:00:00Z' })] }), { 5: stored() });
+      expect(r.empty).toBeUndefined();
+      expect(r.leftOpen.items).toHaveLength(1);
+    });
+    it('never lists a state on an issue outside the caller list, in user mode', async () => {
+      const { r } = await run(site({ open: [hit(1)], byId: [] }), { 1: stored(), 99: stored({ note: 'SECRET NOTE', issueKey: 'HR-9' }) });
+      expect(r.leftOpen.items.map((i) => i.key)).toEqual(['FLEET-1']);
+      expect(JSON.stringify(r)).not.toMatch(/SECRET NOTE|HR-9|FLEET-99/);
+    });
+    it('never lists a state on an issue from another project that an id search returns', async () => {
+      const { r } = await run(site({ open: [hit(1)], byId: [hit(99, { project: 'HR' })] }), { 99: stored({ note: 'SECRET NOTE' }) });
+      expect(r.leftOpen.items).toEqual([]);
+      expect(JSON.stringify(r)).not.toMatch(/SECRET NOTE|HR/);
+    });
+    it('as the app: a state on an issue the caller cannot browse never appears, listed or confirmed', async () => {
+      const closed = hit(5, { resolved: '2026-12-09T09:00:00Z', created: '2026-06-01T09:00:00Z' });
+      const requestJira = site({ open: [hit(1), hit(2)], byId: [closed, hit(6, { resolved: '2026-12-09T09:00:00Z' })], browse: ['1', '5'] });
+      const { r } = await run(requestJira, { 1: stored(), 2: stored({ note: 'HIDDEN-2' }), 5: stored(), 6: stored({ note: 'HIDDEN-6' }) }, { actor: { accountId: CALLER } });
+      expect(r.leftOpen.items.map((i) => i.key).sort()).toEqual(['FLEET-1', 'FLEET-5']);
+      expect(JSON.stringify(r)).not.toMatch(/HIDDEN|FLEET-2|FLEET-6/);
+      const checks = requestJira.mock.calls.filter(([p]) => p.startsWith('/rest/api/3/permissions/check')).map(([, i]) => JSON.parse(i.body).projectPermissions[0].issues);
+      expect(checks).toEqual([[1, 2], [5, 6]]);
+    });
+    it('finds a record by the prefix query alone (no label) and by the label alone (no index)', async () => {
+      const a = await run(site({ open: [hit(1)] }), { 1: stored() });
+      expect(a.r.leftOpen.items).toHaveLength(1);
+      const labelled = site({ open: [hit(1, { labels: ['oldhand-left-open'] })] });
+      const m = make({ requestJira: labelled });
+      m.storage._m.set('open-state:1', stored());
+      m.storage.listPrefix = async () => []; // a slow index: nothing listed yet
+      const r = await m.svc.getShiftHandover({ projectKey: 'FLEET' });
+      expect(r.leftOpen.items).toEqual([expect.objectContaining({ key: 'FLEET-1', recorded: true, recordedBy: 'Ana' })]);
+    });
+    it('lists a labelled ticket with no record as a label only, and a ticket without either as nothing', async () => {
+      const { r } = await run(site({ open: [hit(1, { labels: ['oldhand-left-open'] }), hit(2)] }));
+      expect(r.leftOpen.items).toEqual([expect.objectContaining({ key: 'FLEET-1', recorded: false })]);
+    });
+    it('says no state is recorded when there is none', async () => {
+      const { r } = await run(site({ open: [hit(1)] }));
+      expect(r.leftOpen).toMatchObject({ items: [], text: 'No left-open state is recorded in Old Hand. This is a record, not an inspection.' });
+    });
+    it('a record that cannot be read says could not be read, never none', async () => {
+      const log = quiet();
+      const bad = await run(site({ open: [hit(1)] }), { 1: 'garbage' });
+      expect(bad.r.leftOpen.items).toEqual([expect.objectContaining({ key: 'FLEET-1', unreadable: true, text: 'could not be read' })]);
+      const m = make({ requestJira: site({ open: [hit(1, { labels: ['oldhand-left-open'] })] }) });
+      m.storage.listPrefix = async () => [];
+      m.storage.get = async () => { throw new Error('storage down'); };
+      const r = await m.svc.getShiftHandover({ projectKey: 'FLEET' });
+      expect(r.leftOpen.items).toEqual([expect.objectContaining({ key: 'FLEET-1', unreadable: true })]);
+      expect(JSON.stringify(log.mock.calls)).not.toMatch(/storage down/);
+      log.mockRestore();
+    });
+    it('a failed prefix query with nothing found marks the section could not be read; the rest still comes', async () => {
+      const log = quiet();
+      const m = make({ requestJira: site({ open: [hit(1)] }) });
+      m.storage.listPrefix = async () => { throw new Error('index down'); };
+      const r = await m.svc.getShiftHandover({ projectKey: 'FLEET' });
+      expect(r.leftOpen).toEqual({ title: 'Left open', error: 'could not be read' });
+      expect(r.inFlight.items).toHaveLength(1);
+      log.mockRestore();
+    });
+    it('a failed confirming search marks the list incomplete instead of dropping the state silently', async () => {
+      const log = quiet();
+      const { r } = await run(site({ open: [hit(1)], idSearchStatus: 500 }), { 1: stored(), 5: stored() });
+      expect(r.leftOpen.items.map((i) => i.key)).toEqual(['FLEET-1']);
+      expect(r.leftOpen.note).toMatch(/may be incomplete/);
+      const only = await run(site({ open: [hit(2)], idSearchStatus: 500 }), { 5: stored() });
+      expect(only.r.leftOpen.error).toBe('could not be read');
+      log.mockRestore();
+    });
+    it('a malformed confirming reply is a failed read, not an empty list', async () => {
+      const log = quiet();
+      const bad = vi.fn(async (path, init) => {
+        const { jql } = JSON.parse(init?.body ?? '{}');
+        if (jql?.includes(' id in (')) return ok({ issues: [{ id: '5' }] });
+        return ok({ issues: [hit(1)] });
+      });
+      const { r } = await run(bad, { 5: stored() });
+      expect(r.leftOpen).toEqual({ title: 'Left open', error: 'could not be read' });
+      log.mockRestore();
+    });
+    it('writes nothing and logs no free text', async () => {
+      const log = quiet();
+      const requestJira = site({ open: [hit(1)] });
+      const m = make({ requestJira });
+      m.storage._m.set('open-state:1', stored({ note: 'PRIVATE NOTE' }));
+      const set = vi.spyOn(m.storage, 'set');
+      const del = vi.spyOn(m.storage, 'delete');
+      await m.svc.getShiftHandover({ projectKey: 'FLEET' });
+      expect(set).not.toHaveBeenCalled();
+      expect(del).not.toHaveBeenCalled();
+      expect(JSON.stringify(log.mock.calls)).not.toMatch(/PRIVATE NOTE/);
+      log.mockRestore();
+    });
+  });
+});

@@ -6,6 +6,7 @@
 // is returned as data and never used to choose the first thing to do.
 import { HttpError } from './http.js';
 import { adfToText, extractAssetIds, isValidIssueKey, normaliseList } from './matcher.js';
+import { LABEL_LEFT_OPEN, readOpenState } from './open-state.js';
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -53,6 +54,7 @@ export function normaliseIssue(raw, projectKey, prefixes) {
     assignee: f.assignee?.displayName ?? null,
     created: f.created,
     resolved: f.resolutiondate ?? null,
+    labelled: Array.isArray(f.labels) && f.labels.includes(LABEL_LEFT_OPEN),
   };
 }
 
@@ -71,6 +73,37 @@ function signoffOf(entry) {
   return null;
 }
 
+const LABEL_ONLY = `The ticket has the label ${LABEL_LEFT_OPEN}, but Old Hand holds no record of which states were declared. Check the ticket.`;
+const LEFT_OPEN_TITLE = 'Left open';
+
+/**
+ * Rows for the "Left open" section. leftOpen: {
+ *   issues: every issue the caller may see that a record could belong to (the two lists plus the confirmed ones)
+ *   records: Map(issueId -> { ok, value })   what storage held (value undefined: nothing stored)
+ *   incomplete: true when a read that could hide a state failed
+ * }
+ * A record counts only for an issue in `issues`, so one on an issue the caller cannot see is dropped
+ * here, whatever storage returned. The live key is shown, never the stored one. A record that is
+ * there but cannot be read is a row saying so, never dropped. A ticket closed without clearing its
+ * state is listed like any other.
+ */
+function leftOpenRows({ issues, records }) {
+  const rows = [];
+  for (const i of issues) {
+    const rec = records.get(i.id);
+    const has = rec && (!rec.ok || (rec.value !== undefined && rec.value !== null));
+    if (!has && !i.labelled) continue;
+    const base = { key: i.key, status: i.status, closed: Boolean(i.resolved) };
+    if (!has) rows.push({ ...base, recorded: false, text: LABEL_ONLY });
+    else {
+      const state = rec.ok ? readOpenState(rec.value) : null;
+      if (!state) rows.push({ ...base, recorded: false, unreadable: true, text: UNREAD });
+      else rows.push({ ...base, recorded: true, states: state.stateLabels, note: state.note, nextStep: state.nextStep, recordedBy: state.name, recordedAt: state.recordedAt });
+    }
+  }
+  return rows.sort((a, b) => String(a.recordedAt ?? '').localeCompare(String(b.recordedAt ?? '')) || a.key.localeCompare(b.key));
+}
+
 const section = (title, items, extra = {}) => ({ title, items: items.slice(0, LIST_CAP), more: Math.max(0, items.length - LIST_CAP), ...extra });
 const unreadSection = (title) => ({ title, error: UNREAD });
 
@@ -83,10 +116,20 @@ const unreadSection = (title) => ({ title, error: UNREAD });
  *   signoffs: Map(issueId -> entry)  see signoffOf; only for ids from signoffTargets
  * }
  */
-export function buildHandover({ projectKey, nowMs, sinceHours, config, open, window, signoffs }) {
+export function buildHandover({ projectKey, nowMs, sinceHours, config, open, window, signoffs, leftOpen = { issues: [], records: new Map(), incomplete: false } }) {
   const computedAt = new Date(nowMs).toISOString();
   const head = { projectKey, computedAt, notice: `This is the record as of ${computedAt}. Check the machine and the ticket before acting.` };
-  if (open.issues.length === 0 && window.issues.length === 0) return { ...head, empty: true, text: EMPTY_TEXT(projectKey) };
+  const leftRows = leftOpenRows(leftOpen);
+  if (open.issues.length === 0 && window.issues.length === 0 && leftRows.length === 0 && !leftOpen.incomplete) return { ...head, empty: true, text: EMPTY_TEXT(projectKey) };
+
+  const leftNote = leftOpen.incomplete ? 'Some records could not be read, so this list may be incomplete.' : null;
+  const leftOpenSection = leftRows.length === 0 && leftOpen.incomplete
+    ? unreadSection(LEFT_OPEN_TITLE)
+    : section(LEFT_OPEN_TITLE, leftRows, {
+      rule: 'Each is what a person declared when they recorded it. This is a record, not an inspection.',
+      ...(leftNote && { note: leftNote }),
+      ...(leftRows.length === 0 && { text: 'No left-open state is recorded in Old Hand. This is a record, not an inspection.' }),
+    });
 
   const openIssues = [...open.issues].sort(byCreatedThenKey);
   const signoff = new Map(openIssues.map((i) => [i.id, signoffOf(signoffs.get(i.id))]));
@@ -152,17 +195,22 @@ export function buildHandover({ projectKey, nowMs, sinceHours, config, open, win
   return {
     ...head,
     sinceHours,
+    leftOpen: leftOpenSection,
     repeatFailures,
     waitingOnParts,
     inFlight,
     sinceLastShift,
-    firstThing: firstThing({ repeatRows, openIssues, stateOf, windowDays: config.repeatWindowDays }),
+    firstThing: firstThing({ leftRows, leftUnread: Boolean(leftOpenSection.error), repeatRows, openIssues, stateOf, windowDays: config.repeatWindowDays }),
     truncated: { open: Boolean(open.truncated), window: Boolean(window.truncated) },
   };
 }
 
 // One ticket and one reason, from counts, dates and sign-off state only. Never from text.
-function firstThing({ repeatRows, openIssues, stateOf, windowDays }) {
+function firstThing({ leftRows, leftUnread, repeatRows, openIssues, stateOf, windowDays }) {
+  if (leftRows.length) {
+    const { key, recordedAt } = leftRows[0];
+    return { key, reason: `${key} has a left-open state that is not marked restored${recordedAt ? ` (recorded ${recordedAt.slice(0, 10)})` : ''}. Read the ticket first.` };
+  }
   if (repeatRows.length) {
     const { assetId, ticketsInWindow, openKeys } = repeatRows[0];
     return { key: openKeys[0], reason: `${openKeys[0]} is open on ${assetId}, which has ${ticketsInWindow} tickets in the last ${windowDays} days.` };
@@ -171,5 +219,6 @@ function firstThing({ repeatRows, openIssues, stateOf, windowDays }) {
   if (unsigned) return { key: unsigned.key, reason: `${unsigned.key} is the oldest open ticket with no sign-off recorded.` };
   const unknown = openIssues.filter((i) => stateOf(i) === NOT_CHECKED).length;
   if (unknown) return { key: null, reason: `Nothing could be chosen: the sign-off record was not checked on ${unknown} open ticket${unknown === 1 ? '' : 's'}.` };
+  if (leftUnread) return { key: null, reason: 'Nothing could be chosen: the left-open records could not be read.' };
   return { key: null, reason: NOTHING_TRACKED };
 }
