@@ -126,3 +126,78 @@ describe('issue panel', () => {
     expect(texts(root)).toContain('Invalid issue key');
   });
 });
+
+describe('sign-off consequences in the panel', () => {
+  const NEXT = 'No matching procedure was found. Search again with a different equipment type or symptom, or ask an administrator to add a repair procedure page in Confluence.';
+  const EMPTY = { assetType: 'forklift', symptom: 'hydraulics', cql: 'x', matches: [], nextStep: NEXT };
+  const type = (root, name, value) => act(async () => byType(root, 'Textfield').find((t) => t.props.name === name).props.onChange({ target: { value } }));
+
+  it('shows the time between failures and the parts used last time as plain text with the source key', async () => {
+    fakeResolver({
+      getAssetHistory: ({ assetId }) => ({
+        assetId, failuresInWindow: 1, windowDays: 90, totalTickets: 2, repeatFailure: false, tickets: [], lastTechnicianNote: null,
+        mtbfText: 'about 12 days between failures',
+        partsLastTime: { parts: ['HC-4471-K', '<b>seal</b>'], signedAt: '2026-11-20T09:00:00.000Z', issueKey: 'FLEET-7' },
+      }),
+    });
+    const out = texts(await mount());
+    expect(out).toContain('about 12 days between failures');
+    expect(out).toContain('Parts used last time');
+    expect(out).toContain('FLEET-7');
+    expect(out).toContain('2026-11-20');
+    expect(out).toContain('HC-4471-K, <b>seal</b>'); // a string child, never markup
+  });
+
+  it('shows neither line when the history has no figure and no visible parts', async () => {
+    fakeResolver({ getAssetHistory: ({ assetId }) => ({ assetId, failuresInWindow: 1, windowDays: 90, totalTickets: 1, repeatFailure: false, tickets: [], lastTechnicianNote: null, mtbfText: null, partsLastTime: null }) });
+    const out = texts(await mount());
+    expect(out).not.toContain('Parts used last time');
+    expect(out).not.toContain('between failures');
+  });
+
+  it('offers a search box with a next step when nothing matched, and searches with the two fields', async () => {
+    let calls = 0;
+    fakeResolver({ findRepairSop: (p) => (calls++ === 0 ? EMPTY : { ...SOP, assetType: p.assetType, symptom: p.symptom }) });
+    const root = await mount();
+    expect(texts(root)).toContain(NEXT);
+    expect(texts(root)).toContain('Search procedures');
+    const search = () => byType(root, 'LoadingButton').find((b) => b.props.children === 'Search');
+    expect(search().props.isDisabled).toBe(true); // nothing typed
+    await type(root, 'searchType', ' forklift ');
+    await type(root, 'searchSymptom', 'hydraulic leak');
+    expect(search().props.isDisabled).toBe(false);
+    await act(async () => search().props.onClick());
+    await flush();
+    expect(invoke).toHaveBeenCalledWith('findRepairSop', { assetType: 'forklift', symptom: 'hydraulic leak' });
+    expect(texts(root)).toContain('Lockout the key switch');
+    expect(texts(root)).not.toContain('Search procedures');
+  });
+
+  it('keeps the box and the next step after a search that finds nothing, and shows an error from the search', async () => {
+    fakeResolver({ findRepairSop: () => EMPTY });
+    const root = await mount();
+    await type(root, 'searchSymptom', 'rattle');
+    await act(async () => byType(root, 'LoadingButton').find((b) => b.props.children === 'Search').props.onClick());
+    await flush();
+    expect(invoke).toHaveBeenCalledWith('findRepairSop', { assetType: '', symptom: 'rattle' });
+    expect(texts(root)).toContain(NEXT);
+    expect(texts(root)).toContain('Search procedures');
+  });
+
+  it('does not show the search box while a procedure is matched', async () => {
+    fakeResolver();
+    expect(texts(await mount())).not.toContain('Search procedures');
+  });
+
+  it('warns, without calling the sign-off failed, when the labels were not added', async () => {
+    fakeResolver({ signOff: (p) => ({ ok: true, issueKey: 'FLEET-9', signedAt: 'T', partsRequested: p.partsNeeded, labelsAdded: false, labelsNote: 'The sign-off comment was posted, but you cannot edit this issue, so the labels were not added.' }) });
+    const root = await mount();
+    await act(async () => byType(root, 'Checkbox').find((b) => b.props.name === 's-1a').props.onChange({ target: { checked: true } }));
+    await act(async () => byType(root, 'Textfield').find((t) => t.props.name === 'technician').props.onChange({ target: { value: 'Ana' } }));
+    await act(async () => byType(root, 'LoadingButton')[0].props.onClick());
+    await flush();
+    const out = texts(root);
+    expect(out).toContain('Signed off');
+    expect(out).toContain('the labels were not added');
+  });
+});

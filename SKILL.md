@@ -30,9 +30,9 @@ No other MCP server is needed.
 | Tool | Inputs | Returns |
 |---|---|---|
 | `triage-ticket` | `issueKey` | `issue`, `asset` (id, type, symptom), `history`, `procedure`, `otherProcedures` |
-| `get-asset-history` | `assetId` (e.g. ASSET-402), optional `issueKey` | past tickets, `failuresInWindow`, `repeatFailure`, `lastTechnicianNote` |
+| `get-asset-history` | `assetId` (e.g. ASSET-402), optional `issueKey` | past tickets, `failuresInWindow`, `repeatFailure`, `lastTechnicianNote`, `mtbfText`, `partsLastTime` (parts, date, issue key) |
 | `find-repair-sop` | `assetType`, `symptom` | ranked Confluence procedure `matches`, each with `safety`, `steps`, `parts`, `url` |
-| `log-diagnostic-signoff` | `issueKey`, `technician`, `completedSteps`, `partsNeeded` | `ok`, `commentId`, `signedAt` |
+| `log-diagnostic-signoff` | `issueKey`, `technician`, `completedSteps`, `partsNeeded` | `ok`, `commentId`, `signedAt`, `labelsAdded` (with `labelsNote` if false) |
 
 `completedSteps` and `partsNeeded` are strings: send a JSON array such as `["Lockout key switch","Replace seal kit"]`.
 Every tool respects the signed-in user's own Jira and Confluence permissions.
@@ -48,7 +48,9 @@ look like `ABC-123`, ask for it.
    and call `get-asset-history` with it.
 3. **History.** If `history.repeatFailure` is true, lead with a clear warning: this asset has
    had `failuresInWindow` tickets in `windowDays` days, so look for root cause. Quote
-   `lastTechnicianNote` with its author and issue key.
+   `lastTechnicianNote` with its author and issue key. If `mtbfText` is set, add it as one line.
+   If `partsLastTime` is set, say which parts were requested then, the date and the issue key,
+   as a record, not a recommendation.
 4. **Procedure.** If `procedure` is null, the ticket's wording matched no procedure. Ask the
    user for the equipment type and symptom and call `find-repair-sop`. If there is still no
    match, say so and suggest the OEM manual; do not invent a procedure.
@@ -62,7 +64,7 @@ look like `ABC-123`, ask for it.
 6. **Sign-off (write action).** Only when the user confirms the work is done, ask for:
    the technician's name, which steps were completed, and which parts are needed.
    Show exactly what will be posted, get a clear yes, then call `log-diagnostic-signoff`.
-   Report the `commentId` and `signedAt`. Never call it on your own initiative, and never
+   Report the `commentId` and `signedAt`. If `labelsAdded` is false, say so and pass on `labelsNote`. Never call it on your own initiative, and never
    mark a safety step complete unless the user said it was done.
 
 ## Rules

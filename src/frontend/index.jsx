@@ -80,6 +80,12 @@ function HistoryCard({ history }) {
                 {history.failuresInWindow} ticket{history.failuresInWindow === 1 ? '' : 's'} in the last {history.windowDays} days, {history.totalTickets}{history.truncated ? '+' : ''} in total.
               </Text>
             )}
+            {history.mtbfText && <Text>This asset: {history.mtbfText}.</Text>}
+            {history.partsLastTime && (
+              <Text>
+                <Strong>Parts used last time</Strong> ({history.partsLastTime.issueKey}, {fmtDate(history.partsLastTime.signedAt)}): {history.partsLastTime.parts.join(', ')}
+              </Text>
+            )}
             {history.tickets.slice(0, 3).map((t) => (
               <Inline key={t.key} space="space.100" alignBlock="center" shouldWrap>
                 <Link href={`/browse/${t.key}`}>{t.key}</Link>
@@ -100,7 +106,29 @@ function HistoryCard({ history }) {
   );
 }
 
-function SopCard({ sop, checked, onToggle }) {
+// Shown when nothing matched. The two fields go through the same search as the automatic one.
+function SopSearch({ onSearch }) {
+  const [assetType, setAssetType] = useState('');
+  const [symptom, setSymptom] = useState('');
+  const [busy, setBusy] = useState(false);
+  const search = async () => {
+    setBusy(true);
+    await onSearch({ assetType: assetType.trim(), symptom: symptom.trim() });
+    setBusy(false);
+  };
+  return (
+    <Stack space="space.100">
+      <Text><Strong>Search procedures</Strong></Text>
+      <Textfield name="searchType" placeholder="Equipment type, e.g. forklift" value={assetType} onChange={(e) => setAssetType(e.target.value)} />
+      <Textfield name="searchSymptom" placeholder="Symptom, e.g. hydraulic leak" value={symptom} onChange={(e) => setSymptom(e.target.value)} />
+      <Inline space="space.100" alignBlock="center">
+        <LoadingButton isLoading={busy} isDisabled={!assetType.trim() && !symptom.trim()} onClick={search}>Search</LoadingButton>
+      </Inline>
+    </Stack>
+  );
+}
+
+function SopCard({ sop, checked, onToggle, onSearch }) {
   const top = sop?.matches?.[0];
   const item = (i) => (
     <Checkbox key={i.id} name={i.id} value={i.id} label={i.text} isChecked={Boolean(checked[i.id])} onChange={(e) => onToggle(i.id, e.target.checked)} />
@@ -111,7 +139,10 @@ function SopCard({ sop, checked, onToggle }) {
         <Heading as="h3" size="small">Repair procedure</Heading>
         {!sop && <Spinner size="small" label="Finding procedure" />}
         {sop?.error && <SectionMessage appearance="warning"><Text>{sop.error}</Text></SectionMessage>}
-        {sop && !sop.error && !top && <Text>No matching procedure in Confluence for this asset type and symptom.</Text>}
+        {sop && !sop.error && !top && (
+          <Text>{sop.nextStep ?? 'No matching procedure in Confluence for this asset type and symptom. Search again below.'}</Text>
+        )}
+        {sop && !top && <SopSearch onSearch={onSearch} />}
         {top && (
           <>
             {top.url ? <Link href={top.url} openNewTab>{top.title}</Link> : <Text>{top.title}</Text>}
@@ -181,6 +212,9 @@ function SignoffCard({ ctxAsset, sop, checked }) {
             <Text>Comment added to {result.issueKey} at {result.signedAt}. {result.partsRequested.length} part(s) requested.</Text>
           </SectionMessage>
         )}
+        {result?.ok && result.labelsAdded === false && (
+          <SectionMessage appearance="warning"><Text>{result.labelsNote ?? 'The labels were not added.'}</Text></SectionMessage>
+        )}
       </Stack>
     </Box>
   );
@@ -224,6 +258,8 @@ function App() {
     return () => { current = false; };
   }, [assetId]);
 
+  const searchProcedures = useCallback(async (fields) => { setSop(await call('findRepairSop', fields)); }, []);
+
   // Optimistic: the box flips at once and is only flipped back if that item failed to save.
   const toggle = useCallback(async (itemId, isOn) => {
     const flip = (on) => setChecked((prev) => {
@@ -247,7 +283,7 @@ function App() {
     <Stack space="space.200">
       <AssetBar ctx={ctx} assetId={assetId} onSetAsset={setAssetId} />
       {assetId && <HistoryCard history={history} />}
-      <SopCard sop={sop} checked={checked} onToggle={toggle} />
+      <SopCard sop={sop} checked={checked} onToggle={toggle} onSearch={searchProcedures} />
       {tickError && <SectionMessage appearance="warning"><Text>Tick not saved: {tickError}</Text></SectionMessage>}
       <SignoffCard ctxAsset={assetId} sop={sop} checked={checked} />
     </Stack>

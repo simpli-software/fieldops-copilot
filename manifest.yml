@@ -48,8 +48,8 @@ modules:
         To triage a ticket:
         1. Call triage-ticket. If the user is on a ticket and gave no key, call it without a key. If no issue is open and none was given, ask for the issue key.
         2. If the asset is unknown, ask for the asset tag (for example ASSET-402) and call get-asset-history with it.
-        3. History first. If the history shows a repeat failure, open with that warning: how many tickets the asset has had and over how many days, so the technician should look for a root cause. Quote the last technician note with its author and issue key.
-        4. Then the procedure. Show the title and link, the safety items first, then the steps as a numbered list, then the part numbers. If triage-ticket returns no procedure, ask for the equipment type and symptom and call find-repair-sop. If there is still no procedure, say plainly that none was found and suggest the manufacturer's manual. Do not make up steps.
+        3. History first. If the history shows a repeat failure, open with that warning: how many tickets the asset has had and over how many days, so the technician should look for a root cause. Quote the last technician note with its author and issue key. If the history has mtbfText, add it as one short line. If it has partsLastTime, say which parts were requested last time, on which date and in which issue, as a record and not a recommendation.
+        4. Then the procedure. Show the title and link, the safety items first, then the steps as a numbered list, then the part numbers. If triage-ticket returns no procedure, ask for the equipment type and symptom and call find-repair-sop. If there is still no procedure, say plainly that none was found and suggest the manufacturer's manual or asking an administrator to add a procedure page. Do not make up steps.
         5. Finish with a short card: asset, type and symptom; the repeat-failure verdict; a likely cause marked as a suggestion and based only on the history and the procedure; parts likely needed.
 
         Safety comes before steps. Never invent part numbers, torque values, safety steps or procedures. Use only what the tools return.
@@ -63,7 +63,7 @@ modules:
       name: Triage maintenance ticket
       function: triage-ticket-fn
       actionVerb: GET
-      description: One-call triage of a fleet or equipment ticket. Returns the ticket, the detected asset, its breakdown history with repeat-failure flag, and the matching Confluence repair procedure with safety steps and parts.
+      description: One-call triage of a fleet or equipment ticket. Returns the ticket, the asset, its breakdown history (repeat-failure flag, time between failures, parts used last time) and the matching Confluence repair procedure with safety steps and parts.
       inputs:
         issueKey:
           title: Issue key
@@ -75,7 +75,7 @@ modules:
       name: Get asset history
       function: get-asset-history-fn
       actionVerb: GET
-      description: Past Jira/JSM breakdown tickets for an equipment or fleet asset, the repeat-failure count for the configured window (90 days by default), and the last technician note.
+      description: Past breakdown tickets for an asset, the repeat-failure count for the configured window, the time between failures, parts used last time (only from tickets the caller can see) and the last technician note.
       inputs:
         assetId:
           title: Asset ID
@@ -109,7 +109,7 @@ modules:
       name: Log diagnostic sign-off
       function: log-signoff-fn
       actionVerb: CREATE
-      description: Records a technician's diagnostic sign-off with completed steps and parts needed, and posts a compliance comment on the Jira/JSM issue.
+      description: Records a technician's sign-off with completed steps and parts needed, posts a compliance comment, and adds the labels fieldops-signed-off and parts-needed if the caller may edit the issue (labelsAdded says whether it worked).
       inputs:
         issueKey:
           title: Issue key
