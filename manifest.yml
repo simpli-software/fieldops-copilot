@@ -100,6 +100,7 @@ permissions:
     - write:jira-work
     - read:confluence-content.summary
     - read:confluence-content.all
+    - read:confluence-content.permission
     - search:confluence
     - storage:app
 

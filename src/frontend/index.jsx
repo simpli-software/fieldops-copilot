@@ -28,6 +28,10 @@ function AssetBar({ ctx, assetId, onSetAsset }) {
   const [editing, setEditing] = useState(!assetId);
   const [draft, setDraft] = useState(assetId ?? '');
   useEffect(() => setEditing(!assetId), [assetId]);
+  const apply = () => {
+    onSetAsset(draft.trim().toUpperCase());
+    setEditing(false);
+  };
 
   if (!editing) {
     return (
@@ -50,7 +54,7 @@ function AssetBar({ ctx, assetId, onSetAsset }) {
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
         />
-        <Button appearance="primary" isDisabled={!draft.trim()} onClick={() => onSetAsset(draft.trim())}>Load</Button>
+        <Button appearance="primary" isDisabled={!draft.trim()} onClick={apply}>Load</Button>
       </Inline>
     </Stack>
   );
@@ -73,7 +77,7 @@ function HistoryCard({ history }) {
               </SectionMessage>
             ) : (
               <Text>
-                {history.failuresInWindow} ticket{history.failuresInWindow === 1 ? '' : 's'} in the last {history.windowDays} days, {history.totalTickets} in total.
+                {history.failuresInWindow} ticket{history.failuresInWindow === 1 ? '' : 's'} in the last {history.windowDays} days, {history.totalTickets}{history.truncated ? '+' : ''} in total.
               </Text>
             )}
             {history.tickets.slice(0, 3).map((t) => (
@@ -188,12 +192,13 @@ function App() {
   const [history, setHistory] = useState(null);
   const [sop, setSop] = useState(null);
   const [checked, setChecked] = useState({});
+  const [tickError, setTickError] = useState(null);
+  const pageId = sop?.matches?.[0]?.id ?? null;
 
   useEffect(() => {
     (async () => {
-      const [c, list] = await Promise.all([call('getContext'), call('getChecklist')]);
+      const c = await call('getContext');
       setCtx(c);
-      if (!list.error) setChecked(list.checked ?? {});
       if (c.error) return;
       setAssetId(c.assetId);
       setSop(c.assetType || c.symptom
@@ -202,21 +207,39 @@ function App() {
     })();
   }, []);
 
+  // Ticks belong to the SOP page shown, so load them once that page is known.
   useEffect(() => {
-    if (!assetId) return;
+    if (!pageId) return;
+    call('getChecklist', { pageId }).then((list) => {
+      // Merge, so a tick made while this was loading is kept.
+      if (!list.error && list.pageId === pageId) setChecked((prev) => ({ ...(list.checked ?? {}), ...prev }));
+    });
+  }, [pageId]);
+
+  // Ignore a history response that arrives after the asset has changed again.
+  useEffect(() => {
+    if (!assetId) return undefined;
+    let current = true;
     setHistory(null);
-    call('getAssetHistory', { assetId }).then(setHistory);
+    call('getAssetHistory', { assetId }).then((h) => { if (current) setHistory(h); });
+    return () => { current = false; };
   }, [assetId]);
 
+  // Optimistic: the box flips at once and is only flipped back if that item failed to save.
   const toggle = useCallback(async (itemId, isOn) => {
-    setChecked((prev) => {
+    const flip = (on) => setChecked((prev) => {
       const next = { ...prev };
-      if (isOn) next[itemId] = true; else delete next[itemId];
+      if (on) next[itemId] = true; else delete next[itemId];
       return next;
     });
-    const saved = await call('setChecklistItem', { itemId, checked: isOn });
-    if (!saved.error) setChecked(saved.checked);
-  }, []);
+    flip(isOn);
+    setTickError(null);
+    const saved = await call('setChecklistItem', { pageId, itemId, checked: isOn });
+    if (saved.error) {
+      flip(!isOn);
+      setTickError(saved.error);
+    }
+  }, [pageId]);
 
   if (!ctx) return <Spinner label="Loading FieldOps Copilot" />;
   if (ctx.error) return <SectionMessage appearance="error"><Text>{ctx.error}</Text></SectionMessage>;
@@ -226,6 +249,7 @@ function App() {
       <AssetBar ctx={ctx} assetId={assetId} onSetAsset={setAssetId} />
       {assetId && <HistoryCard history={history} />}
       <SopCard sop={sop} checked={checked} onToggle={toggle} />
+      {tickError && <SectionMessage appearance="warning"><Text>Tick not saved: {tickError}</Text></SectionMessage>}
       <SignoffCard ctxAsset={assetId} sop={sop} checked={checked} />
     </Stack>
   );

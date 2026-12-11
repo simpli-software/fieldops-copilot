@@ -22,20 +22,20 @@ vi.mock('@forge/react', () => {
 const SOP = {
   matches: [{
     id: '1', title: 'SOP: Forklift hydraulic leak', url: 'https://x/wiki/1',
-    safety: [{ id: 's1', text: 'Lockout the key switch' }],
-    steps: [{ id: 'p1', text: 'Replace seal kit' }],
+    safety: [{ id: 's-1a', text: 'Lockout the key switch' }],
+    steps: [{ id: 'p-2b', text: 'Replace seal kit' }],
     parts: ['HC-4471-K'],
   }],
 };
 
 function fakeResolver(overrides = {}) {
-  const store = { checked: {} };
+  const store = { checked: { 'p-2b': true } };
   const handlers = {
     getContext: () => ({ issueKey: 'FLEET-9', summary: 'Forklift ASSET-402 leak', assetId: 'ASSET-402', assetType: 'forklift', symptom: 'hydraulics' }),
-    getChecklist: () => store,
+    getChecklist: ({ pageId }) => ({ pageId, checked: { ...store.checked } }),
     findRepairSop: () => SOP,
     getAssetHistory: ({ assetId }) => ({ assetId, failuresInWindow: 2, windowDays: 90, totalTickets: 3, repeatFailure: true, tickets: [{ key: 'FLEET-7', summary: 'mast drift', status: 'Done', created: '2026-11-20T09:00:00Z', resolved: 'x' }], lastTechnicianNote: { author: 'Sam', issueKey: 'FLEET-7', text: 'Seal replaced' } }),
-    setChecklistItem: ({ itemId, checked }) => { if (checked) store.checked[itemId] = true; else delete store.checked[itemId]; return { checked: { ...store.checked } }; },
+    setChecklistItem: ({ itemId, checked }) => { if (checked) store.checked[itemId] = true; else delete store.checked[itemId]; return { itemId, checked }; },
     signOff: (p) => ({ ok: true, issueKey: 'FLEET-9', signedAt: '2026-12-10T12:00:00.000Z', partsRequested: p.partsNeeded }),
     ...overrides,
   };
@@ -74,10 +74,13 @@ describe('issue panel', () => {
     fakeResolver();
     const root = await mount();
     const boxes = byType(root, 'Checkbox');
-    await act(async () => boxes.find((b) => b.props.name === 's1').props.onChange({ target: { checked: true } }));
+    expect(boxes.find((b) => b.props.name === 'p-2b').props.isChecked).toBe(true); // loaded from storage
+    await act(async () => boxes.find((b) => b.props.name === 'p-2b').props.onChange({ target: { checked: false } }));
+    await act(async () => boxes.find((b) => b.props.name === 's-1a').props.onChange({ target: { checked: true } }));
     await act(async () => boxes.find((b) => b.props.name === 'part-HC-4471-K').props.onChange({ target: { checked: true } }));
     await flush();
-    expect(invoke).toHaveBeenCalledWith('setChecklistItem', { itemId: 's1', checked: true });
+    expect(invoke).toHaveBeenCalledWith('getChecklist', { pageId: '1' });
+    expect(invoke).toHaveBeenCalledWith('setChecklistItem', { pageId: '1', itemId: 's-1a', checked: true });
 
     let btn = byType(root, 'LoadingButton')[0];
     expect(btn.props.isDisabled).toBe(true); // no technician yet
@@ -104,6 +107,16 @@ describe('issue panel', () => {
     await act(async () => load.props.onClick());
     await flush();
     expect(invoke).toHaveBeenCalledWith('getAssetHistory', { assetId: 'UNIT-12' });
+  });
+
+  it('flips a tick back and warns when it fails to save', async () => {
+    fakeResolver({ setChecklistItem: () => ({ error: 'Invalid checklist item' }) });
+    const root = await mount();
+    const box = () => byType(root, 'Checkbox').find((b) => b.props.name === 's-1a');
+    await act(async () => box().props.onChange({ target: { checked: true } }));
+    await flush();
+    expect(box().props.isChecked).toBe(false);
+    expect(texts(root)).toContain('Tick not saved');
   });
 
   it('shows a resolver error instead of crashing', async () => {
