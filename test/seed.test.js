@@ -99,7 +99,7 @@ describe('seedDemo', () => {
     expect(r.items.map((i) => i.status)).toEqual(Array(6).fill('created'));
     expect(r.failed).toBe(0);
     expect(s.issues).toHaveLength(4);
-    expect(s.issues.every((i) => i.labels.includes('fieldops-demo'))).toBe(true);
+    expect(s.issues.every((i) => i.labels.includes('oldhand-demo'))).toBe(true);
     expect(s.pages.map((p) => p.labels)).toEqual(sops.map((x) => x.labels));
     expect(r.demoTickets).toEqual({ forklift: 'FLEET-3', bus: 'FLEET-4' });
     expect(r.items.filter((i) => i.kind === 'ticket').map((i) => i.link)).toEqual(['/browse/FLEET-1', '/browse/FLEET-2', '/browse/FLEET-3', '/browse/FLEET-4']);
@@ -276,7 +276,7 @@ describe('seedDemo consent errors in the follow-up steps', () => {
 });
 
 describe('seedDemo record in app storage (search lag)', () => {
-  const KEYS = ['fieldops-demo-seed:jira:FLEET', 'fieldops-demo-seed:confluence:OPS'];
+  const KEYS = ['oldhand-demo-seed:jira:FLEET', 'oldhand-demo-seed:confluence:OPS'];
 
   it('with a lagging search, a second and third run create nothing', async () => {
     const s = site({ lag: true });
@@ -412,11 +412,11 @@ describe('seedDemo record in app storage (search lag)', () => {
     await s.api.seedDemo(GOOD);
     Object.assign(s.pages[0], { noSpace: true, labels: [] });
     s.sent.length = 0;
-    s.store.set('fieldops-demo-seed:confluence:undefined', { 'page-0': '100' });
+    s.store.set('oldhand-demo-seed:confluence:undefined', { 'page-0': '100' });
     await s.api.seedDemo({ ...GOOD, spaceKey: 'undefined' });
     expect(s.sent.filter((c) => c.path.includes('/100') && c.kind !== 'pget')).toEqual([]);
     expect(s.pages[0].labels).toEqual([]);
-    expect(s.store.get('fieldops-demo-seed:confluence:undefined')['page-0']).not.toBe('100');
+    expect(s.store.get('oldhand-demo-seed:confluence:undefined')['page-0']).not.toBe('100');
   });
 
   it('a gone record that search can still find is completed from search, not created twice', async () => {
@@ -461,13 +461,13 @@ describe('seedDemo never touches a page it did not create', () => {
     const r = await s.api.seedDemo(GOOD);
     const page = r.items.filter((i) => i.kind === 'page');
     expect(page[0]).toMatchObject({ status: 'untouched', reason: expect.stringContaining('was left unchanged') });
-    expect(page[0].reason).toContain('not created by FieldOps Copilot');
+    expect(page[0].reason).toContain('not created by Old Hand');
     expect(page[1].status).toBe('created');
     expect(s.pages[0]).toEqual({ id: '900', title: sops[0].title, labels: ['sop'] });
     expect(s.pages).toHaveLength(2);
     expect(s.sent.filter((c) => c.path.includes('/900'))).toEqual([]);
     expect(r.failed).toBe(0);
-    expect(Object.keys(s.store.get('fieldops-demo-seed:confluence:OPS'))).toEqual(['page-1']);
+    expect(Object.keys(s.store.get('oldhand-demo-seed:confluence:OPS'))).toEqual(['page-1']);
   });
 
   it('stays untouched on every later run', async () => {
@@ -481,11 +481,11 @@ describe('seedDemo never touches a page it did not create', () => {
 
   it('completes a page that carries the demo label even with no stored id', async () => {
     const s = site();
-    foreign(s, ['fieldops-demo']);
+    foreign(s, ['oldhand-demo']);
     const r = await s.api.seedDemo(GOOD);
     expect(r.items.find((i) => i.kind === 'page').status).toBe('completed');
     expect(s.pages).toHaveLength(2);
-    expect(s.pages[0].labels).toEqual(['fieldops-demo', ...sops[0].labels.filter((l) => l !== 'fieldops-demo')]);
+    expect(s.pages[0].labels).toEqual(['oldhand-demo', ...sops[0].labels.filter((l) => l !== 'oldhand-demo')]);
   });
 });
 
@@ -494,7 +494,7 @@ describe('seedDemo queries and bad search answers', () => {
     const s = site();
     await s.api.seedDemo(GOOD);
     const jql = s.sent.filter((c) => c.kind === 'search').map((c) => c.body.jql);
-    expect(jql).toEqual(tickets.map((t) => `project = "FLEET" AND labels = "fieldops-demo" AND summary ~ "\\"${t.summary}\\""`));
+    expect(jql).toEqual(tickets.map((t) => `project = "FLEET" AND labels = "oldhand-demo" AND summary ~ "\\"${t.summary}\\""`));
     const cql = s.sent.filter((c) => c.kind === 'psearch').map((c) => decodeURIComponent(/cql=([^&]*)/.exec(c.path)[1]));
     expect(cql).toEqual(sops.map((x) => `space = "OPS" AND type = page AND title = "${x.title}"`));
     expect(s.sent.find((c) => c.kind === 'psearch').path).toContain('expand=metadata.labels');
@@ -507,11 +507,11 @@ describe('seedDemo queries and bad search answers', () => {
     log.mockRestore();
     expect(r.items.filter((i) => i.kind === 'ticket').map((i) => i.status)).toEqual(Array(4).fill('failed'));
     expect(s.calls.filter(([, k]) => k === 'create' || k === 'comment')).toEqual([]);
-    expect(s.store.has('fieldops-demo-seed:jira:FLEET')).toBe(false);
+    expect(s.store.has('oldhand-demo-seed:jira:FLEET')).toBe(false);
   });
 
   it('a search result with a malformed page id fails the item and writes nothing', async () => {
-    const s = site({ pageSearch: (title) => ({ results: [{ id: '12/../x', title, metadata: { labels: { results: [{ name: 'fieldops-demo' }] } } }] }) });
+    const s = site({ pageSearch: (title) => ({ results: [{ id: '12/../x', title, metadata: { labels: { results: [{ name: 'oldhand-demo' }] } } }] }) });
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const r = await s.api.seedDemo(GOOD);
     log.mockRestore();

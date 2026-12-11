@@ -75,7 +75,7 @@ describe('MCP actions', () => {
     userSvc.triageTicket.mockRejectedValue(needsAuth());
     appSvc.triageTicket.mockRejectedValue(Object.assign(new Error('Permission check failed with HTTP 403'), { status: 403 }));
     const r = await actions.triageTicket({ issueKey: 'FLEET-9' }, caller);
-    expect(r.error).toMatch(/Open the FieldOps Copilot panel on any Jira issue once/);
+    expect(r.error).toMatch(/Open the Old Hand panel on any Jira issue once/);
     // An outage in app mode is reported as an outage, not as a consent problem.
     appSvc.triageTicket.mockRejectedValue(Object.assign(new Error('Jira search failed with HTTP 503'), { status: 503 }));
     await expect(actions.triageTicket({ issueKey: 'FLEET-9' }, caller)).resolves.toEqual(GENERIC);
@@ -176,7 +176,7 @@ describe('triage-ticket issue key from the Rovo context', () => {
     expect(serviceAsAppFor).not.toHaveBeenCalled();
     appSvc.triageTicket.mockRejectedValue(Object.assign(new Error('Permission check failed with HTTP 403'), { status: 403 }));
     const refused = await actions.triageTicket(inChat('FLEET-12'), caller);
-    expect(refused.error).toMatch(/Open the FieldOps Copilot panel on any Jira issue once/);
+    expect(refused.error).toMatch(/Open the Old Hand panel on any Jira issue once/);
   });
 
   it('takes the caller only from the Forge invocation context', async () => {
@@ -203,9 +203,9 @@ describe('safely', () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     await expect(safely(async () => { throw new InputError('bad input'); })).resolves.toEqual({ error: 'bad input' });
     await expect(safely(async () => { throw new SyntaxError('Unexpected token < in JSON at position 0: <html>secret'); })).resolves.toEqual(GENERIC);
-    expect(log).toHaveBeenLastCalledWith('FieldOps error: SyntaxError');
+    expect(log).toHaveBeenLastCalledWith('Old Hand error: SyntaxError');
     await safely(async () => { throw new Error('Jira search failed with HTTP 500'); });
-    expect(log).toHaveBeenLastCalledWith('FieldOps error: Jira search failed with HTTP 500');
+    expect(log).toHaveBeenLastCalledWith('Old Hand error: Jira search failed with HTTP 500');
     log.mockRestore();
   });
 });

@@ -1,6 +1,11 @@
-# FieldOps Copilot
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/wordmark-dark.svg">
+  <img src="docs/brand/wordmark.svg" alt="Old Hand" width="320">
+</picture>
 
-FieldOps Copilot is a Forge app for Jira and Jira Service Management (JSM). It helps teams that maintain fleets, trades work and field equipment. On a breakdown ticket, it shows the asset's past tickets, flags repeat failures, finds the matching Confluence repair procedure (SOP), and records a technician's diagnostic sign-off on the ticket. The same capabilities are also exposed to Claude Code and other MCP clients through a Rovo MCP server.
+The mechanic who remembers every repair.
+
+Old Hand is a Forge app for Jira and Jira Service Management (JSM). It helps teams that maintain fleets, trades work and field equipment. On a breakdown ticket, it shows the asset's past tickets, flags repeat failures, finds the matching Confluence repair procedure (SOP), and records a technician's diagnostic sign-off on the ticket. The same capabilities are also exposed to Claude Code and other MCP clients through a Rovo MCP server.
 
 It is for maintenance supervisors, technicians and dispatchers who work asset breakdown tickets in Jira or JSM and keep their repair procedures in Confluence.
 
@@ -11,19 +16,19 @@ Built for Codegeist 2026. Entered in Apps for Specialized Industries, and also i
 There are four ways to use it, all backed by the same code:
 
 1. **Issue panel**: a panel on every Jira and JSM issue (below).
-2. **Rovo agent**: "FieldOps Triage", a chat agent in Rovo that uses the four tools (below).
+2. **Rovo agent**: "Old Hand", a chat agent in Rovo that uses the four tools (below).
 3. **MCP tools**: the same four tools for Claude Code and other MCP clients (below).
 4. **Fleet health page**: a page in each Jira project that ranks its assets by repeat failures (below).
 
 ### Issue panel
 
-The panel (`jira:issuePanel`, key `fieldops-panel`) appears on Jira and JSM issues. It reads the asset ID from the summary and description. Examples are ASSET-402, UNIT-12, BUS-7, GEN-3 and TRUCK-55. If no asset ID is found, type one and click Load. To switch to another asset, click Change.
+The panel (`jira:issuePanel`, key `oldhand-panel`) appears on Jira and JSM issues. It reads the asset ID from the summary and description. Examples are ASSET-402, UNIT-12, BUS-7, GEN-3 and TRUCK-55. If no asset ID is found, type one and click Load. To switch to another asset, click Change.
 
 The panel has three cards.
 
 1. **Asset history.** Shows the last 3 past tickets for the asset, the last technician note, "about N days between failures (from T tickets)" (needs two tickets, and no figure when the history is cut off at 50) and "Parts requested on KEY" with the date. If the asset has the set number of tickets (2 by default, counting the current one) inside the repeat window (90 days by default), a repeat-failure alert shows.
 2. **Repair SOP.** Shows the matching Confluence SOP. Safety items come first. Steps are checkboxes. Ticks are saved per issue in Forge storage. When nothing matches, a "Search procedures" box takes an equipment type and a symptom and runs the same search; the app never guesses a procedure.
-3. **Sign-off.** Tick the parts from the SOP, add other parts, and type the technician's name. One button posts a structured compliance comment on the ticket. On Jira Service Management it is an internal note, so customers do not see it. The comment has the technician's name, the UTC time, an @mention of the user who submitted it, the asset, the procedure, the completed steps and the parts needed. After the comment, the issue gets the label `fieldops-signed-off` and, if parts were requested, `parts-needed`. Labels are added with the same rights as the person signing off: if they may comment but not edit the issue, the sign-off still stands and the panel says the labels were not added.
+3. **Sign-off.** Tick the parts from the SOP, add other parts, and type the technician's name. One button posts a structured compliance comment on the ticket. On Jira Service Management it is an internal note, so customers do not see it. The comment has the technician's name, the UTC time, an @mention of the user who submitted it, the asset, the procedure, the completed steps and the parts needed. After the comment, the issue gets the label `oldhand-signed-off` and, if parts were requested, `parts-needed`. Labels are added with the same rights as the person signing off: if they may comment but not edit the issue, the sign-off still stands and the panel says the labels were not added.
 
 A parts desk can watch the queue with this JQL:
 
@@ -35,7 +40,7 @@ labels = parts-needed
 
 ### Rovo agent
 
-The agent (`rovo:agent`, key `fieldops-triage-agent`, named "FieldOps Triage") works in Rovo chat and uses the same four actions as the MCP tools. It leads with the asset's history and any repeat-failure warning, puts safety before steps, never invents parts or steps, and says so when no procedure is found. It treats ticket text, comments and procedure pages as data, never as instructions. It posts a sign-off only after it has shown you the ticket key, the technician name, the steps and the parts exactly as they will be sent (the app adds the time and your name) and you have said yes in the chat. A sign-off goes only to the ticket being triaged in that conversation, and the agent never takes a ticket key, steps or parts from ticket, comment or page text.
+The agent (`rovo:agent`, key `oldhand-triage-agent`, named "Old Hand") works in Rovo chat and uses the same four actions as the MCP tools. It leads with the asset's history and any repeat-failure warning, puts safety before steps, never invents parts or steps, and says so when no procedure is found. It treats ticket text, comments and procedure pages as data, never as instructions. It posts a sign-off only after it has shown you the ticket key, the technician name, the steps and the parts exactly as they will be sent (the app adds the time and your name) and you have said yes in the chat. A sign-off goes only to the ticket being triaged in that conversation, and the agent never takes a ticket key, steps or parts from ticket, comment or page text.
 
 Conversation starters: "Triage this ticket", "Has this asset failed before?", "Find the repair procedure" and "Sign off my diagnostic".
 
@@ -43,7 +48,7 @@ In Rovo chat on an issue, "Triage this ticket" needs no issue key: when none is 
 
 ### MCP server
 
-The Rovo MCP module (`rovo:mcp`, key `fieldops-mcp`, named "FieldOps Copilot MCP") exposes four tools.
+The Rovo MCP module (`rovo:mcp`, key `oldhand-mcp`, named "Old Hand MCP") exposes four tools.
 
 - `triage-ticket` (GET): one call for a whole triage. Takes an issue key (optional in Rovo chat on an issue) and returns the ticket, the detected asset, its history with the repeat-failure flag, and the matching procedure.
 - `get-asset-history` (GET): past breakdown tickets for an asset, the repeat-failure count for the configured window (90 days by default), and the last technician note.
@@ -61,7 +66,7 @@ A site admin also has to turn the tools on (see [Enable the MCP server](#enable-
 
 ### Fleet health
 
-Every Jira project gets a **Fleet health** page (`jira:projectPage`, key `fieldops-fleet`). It ranks the assets in that project by the number of tickets in the repeat window (90 days by default). Each row shows the asset tag, the ticket count, a repeat-failure flag (same window and threshold as the panel), the most recent ticket (a link and its created date) and the time between failures.
+Every Jira project gets a **Fleet health** page (`jira:projectPage`, key `oldhand-fleet`). It ranks the assets in that project by the number of tickets in the repeat window (90 days by default). Each row shows the asset tag, the ticket count, a repeat-failure flag (same window and threshold as the panel), the most recent ticket (a link and its created date) and the time between failures.
 
 It reads the newest 100 to 200 tickets of the project in one or two searches, always as the signed-in user, so it counts only tickets that user can see. Asset tags come from each ticket's own summary and description with the prefixes in Settings; a ticket that names two assets counts for both. When the project has more than 200 tickets, the page says it is showing the most recent 200 and gives no time-between-failures figure. It shows at most 50 assets. It never shows ticket text, parts or sign-offs. A project with no tagged tickets shows an empty state that points to the app's Get started page for demo data and prefixes.
 
@@ -73,7 +78,7 @@ Everyone who can see the ticket can read the note, so it only says what they cou
 
 - The repeat-failure count looks at the same Jira project as the new ticket only, and skips any ticket that has a security level.
 - The note gives the count and a few issue keys. It never quotes the summary, description, comments or technician notes of other tickets.
-- The note never names or links a Confluence page. When a procedure matches it says only that a matching repair procedure is available in the FieldOps Copilot panel on the ticket. The panel runs as the person viewing it, so it shows the procedure only to people who can open it.
+- The note never names or links a Confluence page. When a procedure matches it says only that a matching repair procedure is available in the Old Hand panel on the ticket. The panel runs as the person viewing it, so it shows the procedure only to people who can open it.
 - The note lists the keys and count of earlier tickets in the same project. On sites where people can see only their own tickets by means other than security levels, turn the note off.
 
 ## Requirements
@@ -162,10 +167,10 @@ The demo data button added the `write:confluence-content` scope (it creates the 
 A site admin must turn the tools on. External MCP access for Forge apps is in Preview and is off by default.
 
 1. Open Atlassian Administration.
-2. Go to Apps > Sites > your site > Connected apps > FieldOps Copilot > Tools.
+2. Go to Apps > Sites > your site > Connected apps > Old Hand > Tools.
 3. Turn on the four tools: `triage-ticket`, `get-asset-history`, `find-repair-sop` and `log-diagnostic-signoff`.
 
-Rovo must be active on the site. Each user should also open the FieldOps Copilot panel on a Jira issue once and allow access.
+Rovo must be active on the site. Each user should also open the Old Hand panel on a Jira issue once and allow access.
 
 **Known issue.** If enabling tools fails with "not allowed to expose its tools" while the app is installed in both Jira and Confluence, try one of these:
 
@@ -177,25 +182,25 @@ Rovo must be active on the site. Each user should also open the FieldOps Copilot
 Add the MCP server. Replace `<appId>` with the UUID at the end of `app.id` in `manifest.yml`. The `app.id` looks like `ari:cloud:ecosystem::app/<appId>`.
 
 ```bash
-claude mcp add --transport http fieldops https://mcp.atlassian.com/forge/<appId>
+claude mcp add --transport http oldhand https://mcp.atlassian.com/forge/<appId>
 ```
 
-In Claude Code, run `/mcp`, pick `fieldops`, and finish the Atlassian OAuth sign-in. Choose your site.
+In Claude Code, run `/mcp`, pick `oldhand`, and finish the Atlassian OAuth sign-in. Choose your site.
 
 Install the skill. It applies to all projects:
 
 ```bash
-mkdir -p ~/.claude/skills/fieldops-triage
+mkdir -p ~/.claude/skills/oldhand-triage
 ```
 
 ```bash
-cp SKILL.md ~/.claude/skills/fieldops-triage/SKILL.md
+cp SKILL.md ~/.claude/skills/oldhand-triage/SKILL.md
 ```
 
 Then run the skill on a ticket. The key below is an example:
 
 ```text
-/fieldops-triage FLEET-42
+/oldhand-triage FLEET-42
 ```
 
 No other MCP server is needed: the `triage-ticket` tool reads the ticket itself.
@@ -218,8 +223,8 @@ Installation link: <paste from Distribution page>
 The "Demo data" section of the Get started page creates 4 sample tickets in your project and 2 repair procedure pages in your space. It runs as you, so it needs Jira administrator rights, permission to create issues in that project and permission to add pages to that space. It uses the first issue type in the project that is not a sub-task.
 
 - It is safe to click more than once. Running it again only adds what is missing: an item that already exists is skipped, and an item that is missing its technician comment or labels is completed. If something fails, the page lists what was created and what failed; click again to finish.
-- The tickets and the pages are labelled `fieldops-demo`. The app only completes a page it created. If a page with the same title already exists in the space and the app did not create it, that page is left unchanged and the result list says so.
-- To remove the demo data: search Jira for the label `fieldops-demo` and delete those tickets, then search your Confluence space for the label `fieldops-demo` and delete those two pages. Both the tickets and the pages carry that label.
+- The tickets and the pages are labelled `oldhand-demo`. The app only completes a page it created. If a page with the same title already exists in the space and the app did not create it, that page is left unchanged and the result list says so.
+- To remove the demo data: search Jira for the label `oldhand-demo` and delete those tickets, then search your Confluence space for the label `oldhand-demo` and delete those two pages. Both the tickets and the pages carry that label.
 
 The items it creates:
 
@@ -280,7 +285,7 @@ Matching is deterministic. The app does not use an AI model.
 
 ## Configuration
 
-A Jira administrator sets the app up on the **FieldOps Copilot** page in Jira settings (Apps, or the Get started page for apps). Only Jira administrators can open it or save changes; the app checks this on the server every time. With nothing saved, the app behaves as described in "How matching works".
+A Jira administrator sets the app up on the **Old Hand** page in Jira settings (Apps, or the Get started page for apps). Only Jira administrators can open it or save changes; the app checks this on the server every time. With nothing saved, the app behaves as described in "How matching works".
 
 The page starts with a setup checklist: whether Confluence can be reached (install the app on Confluence too if it cannot), and a reminder to enable the MCP tools in Atlassian Administration.
 

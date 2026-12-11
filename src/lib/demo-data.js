@@ -1,7 +1,7 @@
 // Demo content for the Codegeist video. test/demo-data.test.js checks it against the matcher,
 // so the panel shows exactly what DEMO_SCRIPT.md promises.
 
-export const DEMO_LABEL = 'fieldops-demo';
+export const DEMO_LABEL = 'oldhand-demo';
 
 export const tickets = [
   {

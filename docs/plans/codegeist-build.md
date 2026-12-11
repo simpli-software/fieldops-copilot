@@ -1,5 +1,7 @@
 # Build plan: Codegeist 2026 entry
 
+Note: the product was renamed from FieldOps Copilot to Old Hand on 2026-12-10; this plan keeps the old name.
+
 Status: scope approved 2026-12-10. Builds on PR #6 (`fix/eval-round-2`).
 
 ## Goal and judge
@@ -115,6 +117,9 @@ Smoke test. Record each result in `docs/reviews/smoke-test.md`:
 - S23 A sign-off through the MCP tool and through the Rovo agent feeds the parts history from the ticket's own tag.
 - S24 `app.rovo` metadata: enable it as soon as the CLI accepts it (required from 2027-01-05).
 - S25 Fleet health page: it appears in project navigation, receives the project from the page context, lists ASSET-402 first on the demo project, shows the empty state on a project with no tagged tickets, and loads inside the function limits on a project with 200 long tickets. Record where the context carries the project key (field names only).
+- S26 First install under the Old Hand names: the panel, the admin page, the fleet page, the trigger, the MCP server and the Rovo agent all register under the `oldhand-*` keys; the demo button writes the `oldhand-demo` label and its record of created items; a sign-off adds `oldhand-signed-off`.
+- S27 App icon: it shows on the issue panel, the admin page and the fleet page; the Rovo agent accepts the `icon` line (remove that one line from the manifest if the install rejects it).
+- S28 The `/oldhand-triage` skill and the MCP client added under the name `oldhand` both work as SKILL.md and the README describe.
 
 Done when: every S item is recorded as pass, or as a fix PR merged into the stack.
 

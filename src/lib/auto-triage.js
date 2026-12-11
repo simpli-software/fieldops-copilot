@@ -9,7 +9,7 @@
 // - the note holds counts, the repeat alert and issue keys. It never carries a summary,
 //   description, comment or technician note from another issue;
 // - the note never names or links a Confluence page: when a procedure matches it only says that
-//   one is available in the FieldOps Copilot panel on the ticket, and the panel checks each
+//   one is available in the Old Hand panel on the ticket, and the panel checks each
 //   viewer's own permissions. Page restrictions can be checked, but space permissions cannot be
 //   mapped to "everyone who can see this ticket", so a title or link could reach someone who
 //   cannot open the page.
@@ -33,7 +33,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // Name or HTTP status only: never a message or body, they can hold customer data.
 function logFailure(err) {
   const status = Number.isInteger(err?.status) ? err.status : err?.responseDetails?.status;
-  console.error(`FieldOps auto-triage stopped: ${Number.isInteger(status) ? `HTTP ${status}` : (err?.name ?? 'Error')}`);
+  console.error(`Old Hand auto-triage stopped: ${Number.isInteger(status) ? `HTTP ${status}` : (err?.name ?? 'Error')}`);
 }
 
 /**
@@ -90,7 +90,7 @@ export function createAutoTriage({ requestJira, requestConfluence, route, storag
     const returned = data.issues ?? [];
     // Fail closed, but say so: a site whose search omits `security` would otherwise never count history.
     if (returned.some((i) => i?.fields?.security === undefined)) {
-      console.error('FieldOps auto-triage: a search result had no security field, so earlier tickets were not counted');
+      console.error('Old Hand auto-triage: a search result had no security field, so earlier tickets were not counted');
     }
     const past = returned
       .filter((i) => ID_RE.test(String(i?.id)) && String(i.id) !== issue.id && isValidIssueKey(i.key))

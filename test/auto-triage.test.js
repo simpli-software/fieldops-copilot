@@ -82,7 +82,7 @@ describe('flow', () => {
     const text = bodyText(s.comments[0]);
     expect(text).toContain('ASSET-402 has 3 tickets in the last 90 days, including this one.');
     expect(text).toContain('FLEET-10, FLEET-11');
-    expect(text).toContain('a matching repair procedure is available in the FieldOps Copilot panel on this ticket');
+    expect(text).toContain('a matching repair procedure is available in the Old Hand panel on this ticket');
   });
 
   it('posts the note on the new issue, with the same internal property as the sign-off comment', async () => {
@@ -271,7 +271,7 @@ describe('disclosure: no text from other issues', () => {
             },
             "content": [
               {
-                "text": "FieldOps triage note",
+                "text": "Old Hand triage note",
                 "type": "text",
               },
             ],
@@ -325,7 +325,7 @@ describe('disclosure: no text from other issues', () => {
                 "type": "text",
               },
               {
-                "text": "a matching repair procedure is available in the FieldOps Copilot panel on this ticket.",
+                "text": "a matching repair procedure is available in the Old Hand panel on this ticket.",
                 "type": "text",
               },
             ],
@@ -339,7 +339,7 @@ describe('disclosure: no text from other issues', () => {
                     "type": "em",
                   },
                 ],
-                "text": "Posted automatically by FieldOps Copilot when the ticket was created.",
+                "text": "Posted automatically by Old Hand when the ticket was created.",
                 "type": "text",
               },
             ],
@@ -372,7 +372,7 @@ describe('disclosure: a Confluence procedure is never named or linked', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const s = setup({ search: [past(10), past(11)], pages: [marked] });
     await s.run(EVENT);
-    expect(bodyText(s.comments[0])).toContain('a matching repair procedure is available in the FieldOps Copilot panel on this ticket');
+    expect(bodyText(s.comments[0])).toContain('a matching repair procedure is available in the Old Hand panel on this ticket');
     for (const f of forbidden) expect(everything(s)).not.toContain(f);
   });
 
@@ -463,7 +463,7 @@ describe('settings, ordering and note content', () => {
     const s = setup({ search: [noField(10), noField(11)] });
     expect(await s.run(EVENT)).toEqual({ posted: false, reason: 'nothing-to-say' });
     const lines = log.mock.calls.map((c) => c.join(' ')).filter((l) => l.includes('no security field'));
-    expect(lines).toEqual(['FieldOps auto-triage: a search result had no security field, so earlier tickets were not counted']);
+    expect(lines).toEqual(['Old Hand auto-triage: a search result had no security field, so earlier tickets were not counted']);
     expect(lines[0]).not.toMatch(/FLEET|ASSET/);
   });
 });

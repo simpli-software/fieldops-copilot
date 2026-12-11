@@ -12,7 +12,7 @@ import { InputError } from '../lib/service.js';
 import { isValidIssueKey } from '../lib/matcher.js';
 
 const GRANT_ACCESS =
-  'FieldOps Copilot cannot act for you from this client yet. Open the FieldOps Copilot panel on any Jira issue once, allow access, then try again.';
+  'Old Hand cannot act for you from this client yet. Open the Old Hand panel on any Jira issue once, allow access, then try again.';
 const PERMISSION_CHECK = /^(Page permission|Permission) check failed/;
 const needsConsent = (err) => isConsentError(err) || err?.status === 401;
 

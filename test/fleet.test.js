@@ -233,7 +233,7 @@ const manifest = parse(readFileSync('manifest.yml', 'utf8'));
 
 describe('manifest wiring', () => {
   it('points the project page at its own resolver and resource', () => {
-    const page = manifest.modules['jira:projectPage'].find((p) => p.key === 'fieldops-fleet');
+    const page = manifest.modules['jira:projectPage'].find((p) => p.key === 'oldhand-fleet');
     expect(page).toMatchObject({ title: 'Fleet health', render: 'native', resolver: { function: 'fleet-resolver' }, resource: 'fleet-ui' });
     expect(manifest.modules.function.find((f) => f.key === 'fleet-resolver').handler).toBe('resolvers/fleet.handler');
     expect(manifest.resources.find((r) => r.key === 'fleet-ui').path).toBe('src/frontend/fleet.jsx');

@@ -1,4 +1,4 @@
-// FieldOps Copilot settings: defaults, validation and storage. normaliseConfig is pure.
+// Old Hand settings: defaults, validation and storage. normaliseConfig is pure.
 // The matcher and the service take these values as arguments; nothing else holds settings.
 
 export const CONFIG_KEY = 'config';
@@ -110,7 +110,7 @@ export async function loadConfig(storage) {
   try {
     return normaliseConfig(await storage.get(CONFIG_KEY)).config;
   } catch (err) {
-    console.error(`FieldOps settings not read: ${err?.name ?? 'Error'}`);
+    console.error(`Old Hand settings not read: ${err?.name ?? 'Error'}`);
     return normaliseConfig(undefined).config;
   }
 }

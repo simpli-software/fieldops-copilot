@@ -2,7 +2,7 @@
 // user's own session) and only from the settings page resolver. Safe to run again: an item
 // that already exists is skipped, and an item that exists without its technician comment or
 // labels is completed. The app only ever completes a page it created (the id is in its
-// record, or the page carries the fieldops-demo label); any other page with the same title is
+// record, or the page carries the oldhand-demo label); any other page with the same title is
 // left untouched. Search is eventually consistent, so every item is looked up first by the id in
 // a small record in app storage (a direct GET), then by search. The record holds ids and keys
 // only. Work is bounded. Worst case after the admin check: 23 Jira and Confluence calls
@@ -17,7 +17,7 @@ import { InputError } from './service.js';
 
 const PROJECT_KEY_RE = /^[A-Z][A-Z0-9_]{1,254}$/;
 const PAGE_ID_RE = /^\d{1,18}$/;
-const LEFT_ALONE = 'A page with this title already exists in this space and was not created by FieldOps Copilot. It was left unchanged. If this page came from an earlier demo load, add the label fieldops-demo to it and run again.';
+const LEFT_ALONE = 'A page with this title already exists in this space and was not created by Old Hand. It was left unchanged. If this page came from an earlier demo load, add the label oldhand-demo to it and run again.';
 const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/json' };
 
 // Status only: never echo response bodies, they can hold customer data.
@@ -56,7 +56,7 @@ export function validateSeedInput({ projectKey, spaceKey } = {}) {
 // failure never fails the seed: the item falls back to the search path.
 function ledger(storage, storageKey, refs, valid) {
   const data = {};
-  const warn = (op) => console.error(`FieldOps demo record ${op} failed`);
+  const warn = (op) => console.error(`Old Hand demo record ${op} failed`);
   const save = async () => {
     try {
       await storage.set(storageKey, data);
@@ -248,7 +248,7 @@ export function createSeeder({ requestJira, requestConfluence, route, storage })
       return await fn();
     } catch (err) {
       if (isConsentError(err)) throw err;
-      console.error(`FieldOps demo data item failed: ${err?.name ?? 'Error'} ${reasonOf(err)}`);
+      console.error(`Old Hand demo data item failed: ${err?.name ?? 'Error'} ${reasonOf(err)}`);
       return { kind: item.kind, ref: item.ref, title: item.title, status: 'failed', reason: reasonOf(err) };
     }
   }
@@ -259,14 +259,14 @@ export function createSeeder({ requestJira, requestConfluence, route, storage })
     // Tickets run in order (the older breakdowns first); pages run beside them. Each track
     // has its own record key, so the two never overwrite each other.
     const ticketTrack = async () => {
-      const record = ledger(storage, `fieldops-demo-seed:jira:${projectKey}`, tickets.map((t) => t.ref), (v) => isValidIssueKey(v));
+      const record = ledger(storage, `oldhand-demo-seed:jira:${projectKey}`, tickets.map((t) => t.ref), (v) => isValidIssueKey(v));
       await record.load();
       const out = [];
       for (const t of tickets) out.push(await guarded({ kind: 'ticket', ref: t.ref, title: t.summary }, () => seedTicket(t, { projectKey, issueTypeId, record })));
       return out;
     };
     const pageTrack = async () => {
-      const record = ledger(storage, `fieldops-demo-seed:confluence:${spaceKey.replace('~', '_')}`, sops.map((_, i) => `page-${i}`), (v) => typeof v === 'string' && PAGE_ID_RE.test(v));
+      const record = ledger(storage, `oldhand-demo-seed:confluence:${spaceKey.replace('~', '_')}`, sops.map((_, i) => `page-${i}`), (v) => typeof v === 'string' && PAGE_ID_RE.test(v));
       await record.load();
       const out = [];
       for (const [i, s] of sops.entries()) {

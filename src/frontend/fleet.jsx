@@ -9,7 +9,7 @@ async function call(name, payload) {
   try {
     return (await invoke(name, payload)) ?? { error: 'No response' };
   } catch {
-    return { error: 'Could not reach FieldOps Copilot. Reload the page and try again.' };
+    return { error: 'Could not reach Old Hand. Reload the page and try again.' };
   }
 }
 
@@ -41,7 +41,7 @@ function App() {
     return (
       <SectionMessage appearance="information" title="No assets found in this project yet">
         <Text>
-          No equipment tags were found in this project's tickets. A Jira administrator can load demo data or change the tag prefixes on the FieldOps Copilot settings page (Get started).
+          No equipment tags were found in this project's tickets. A Jira administrator can load demo data or change the tag prefixes on the Old Hand settings page (Get started).
         </Text>
       </SectionMessage>
     );

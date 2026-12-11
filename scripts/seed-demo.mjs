@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Seeds the FieldOps Copilot demo: 4 fleet/equipment tickets in a Jira or JSM project and
+// Seeds the Old Hand demo: 4 fleet/equipment tickets in a Jira or JSM project and
 // 2 repair SOP pages in a Confluence space. Safe to re-run: existing items (matched by
 // summary/title) are skipped.
 //

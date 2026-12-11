@@ -74,7 +74,7 @@ describe('fleet health page', () => {
     expect(text(root)).toContain('No assets found in this project yet');
     expect(text(root)).toContain("No equipment tags were found in this project's tickets");
     expect(text(root)).toContain('A Jira administrator can load demo data or change the tag prefixes');
-    expect(text(root)).toContain('FieldOps Copilot settings page (Get started)');
+    expect(text(root)).toContain('Old Hand settings page (Get started)');
   });
 
   it('shows the error from the resolver, and an error when the call fails', async () => {
@@ -86,7 +86,7 @@ describe('fleet health page', () => {
     let root;
     await act(async () => { root = TestRenderer.create(rendered); });
     await flush();
-    expect(text(root)).toContain('Could not reach FieldOps Copilot');
+    expect(text(root)).toContain('Could not reach Old Hand');
   });
 
   it('says when only the most recent tickets were counted', async () => {

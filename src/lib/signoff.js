@@ -25,7 +25,7 @@ export function buildSignoffRecord({ issueKey, technician, completedSteps, parts
 export function buildSignoffAdf(record) {
   const strong = [{ type: 'strong' }];
   const content = [
-    { type: 'heading', attrs: { level: 3 }, content: [text('FieldOps diagnostic sign-off')] },
+    { type: 'heading', attrs: { level: 3 }, content: [text('Old Hand diagnostic sign-off')] },
     para(text('Technician: ', strong), text(record.technician)),
     para(text('Signed at (UTC): ', strong), text(record.signedAt)),
   ];
@@ -38,11 +38,11 @@ export function buildSignoffAdf(record) {
   content.push(record.completedSteps.length ? bullets(record.completedSteps) : para(text('None recorded.')));
   content.push(para(text(`Parts needed (${record.partsNeeded.length})`, strong)));
   content.push(record.partsNeeded.length ? bullets(record.partsNeeded) : para(text('No parts requested.')));
-  content.push(para(text(`Recorded by FieldOps Copilot via ${record.source === 'mcp' ? 'MCP' : 'issue panel'}.`, [{ type: 'em' }])));
+  content.push(para(text(`Recorded by Old Hand via ${record.source === 'mcp' ? 'MCP' : 'issue panel'}.`, [{ type: 'em' }])));
   return { type: 'doc', version: 1, content };
 }
 
-// Comment properties shared by every comment FieldOps posts. On Jira Service Management this
+// Comment properties shared by every comment Old Hand posts. On Jira Service Management this
 // makes the comment an internal note, so customers do not see it; on other Jira projects it is
 // stored as a plain comment property.
 export const INTERNAL_COMMENT_PROPERTIES = [{ key: 'sd.public.comment', value: { internal: true } }];
@@ -55,7 +55,7 @@ export const INTERNAL_COMMENT_PROPERTIES = [{ key: 'sd.public.comment', value: {
  */
 export function buildTriageNoteAdf({ assetId, repeat, procedure }) {
   const strong = [{ type: 'strong' }];
-  const content = [{ type: 'heading', attrs: { level: 3 }, content: [text('FieldOps triage note')] }];
+  const content = [{ type: 'heading', attrs: { level: 3 }, content: [text('Old Hand triage note')] }];
   if (repeat) {
     content.push(para(
       text('Repeat failure: ', strong),
@@ -64,8 +64,8 @@ export function buildTriageNoteAdf({ assetId, repeat, procedure }) {
     if (repeat.keys.length) content.push(para(text('Earlier tickets: ', strong), text(repeat.keys.join(', '))));
   }
   if (procedure) {
-    content.push(para(text('Procedure: ', strong), text('a matching repair procedure is available in the FieldOps Copilot panel on this ticket.')));
+    content.push(para(text('Procedure: ', strong), text('a matching repair procedure is available in the Old Hand panel on this ticket.')));
   }
-  content.push(para(text('Posted automatically by FieldOps Copilot when the ticket was created.', [{ type: 'em' }])));
+  content.push(para(text('Posted automatically by Old Hand when the ticket was created.', [{ type: 'em' }])));
   return { type: 'doc', version: 1, content };
 }

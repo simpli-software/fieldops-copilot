@@ -56,7 +56,7 @@ describe('admin check', () => {
   it('returns the refusal to the page through safely()', async () => {
     const { api, storage } = make({ jira: async () => perm(false) });
     const r = await safely(() => api.saveSettings(GOOD));
-    expect(r).toEqual({ error: 'Only Jira administrators can view or change FieldOps Copilot settings.' });
+    expect(r).toEqual({ error: 'Only Jira administrators can view or change Old Hand settings.' });
     expect(touched(storage)).toBe(false);
   });
 });

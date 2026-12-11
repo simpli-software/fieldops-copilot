@@ -1,4 +1,4 @@
-// FieldOps service layer. Shared by the issue panel resolver and the Rovo MCP actions.
+// Old Hand service layer. Shared by the issue panel resolver and the Rovo MCP actions.
 // All Atlassian and storage access is injected, so the same code runs as the user (panel)
 // or as the app (MCP), and can be tested with fakes.
 //
@@ -23,7 +23,7 @@ const SEARCH_MAX = 50;
 const SOP_RESULTS = 3;
 const SOP_CANDIDATES_CHECKED = 10;
 const MAX_ASSET_SIGNOFFS_KEPT = 10;
-export const LABEL_SIGNED_OFF = 'fieldops-signed-off';
+export const LABEL_SIGNED_OFF = 'oldhand-signed-off';
 export const LABEL_PARTS_NEEDED = 'parts-needed';
 const LABELS_NO_EDIT = 'The sign-off comment was posted, but you cannot edit this issue, so the labels were not added.';
 const LABELS_REFUSED = 'The sign-off comment was posted, but Jira would not accept the labels (the Labels field may be missing from this issue\'s screen).';
@@ -148,7 +148,7 @@ export function createService({ requestJira, requestConfluence, route, storage, 
       created: i.fields?.created,
       resolved: i.fields?.resolutiondate ?? null,
       comments: (i.fields?.comment?.comments ?? [])
-        // Role- or group-restricted comments are never shown through FieldOps.
+        // Role- or group-restricted comments are never shown through Old Hand.
         .filter((c) => !c.visibility)
         .map((c) => ({ author: c.author?.displayName ?? 'Unknown', created: c.created, body: adfToText(c.body) })),
     }));
@@ -192,7 +192,7 @@ export function createService({ requestJira, requestConfluence, route, storage, 
       }
       return null;
     } catch (err) {
-      console.error(`FieldOps parts-last-time not shown: ${err?.name ?? 'Error'}`);
+      console.error(`Old Hand parts-last-time not shown: ${err?.name ?? 'Error'}`);
       return null;
     }
   }
@@ -349,7 +349,7 @@ export function createService({ requestJira, requestConfluence, route, storage, 
       await storage.set(key, [{ ...record, commentId: comment?.id ?? null }, ...history].slice(0, MAX_SIGNOFFS_KEPT));
     } catch (err) {
       auditCopySaved = false;
-      console.error(`FieldOps sign-off audit copy not saved: ${err?.name ?? 'Error'}`);
+      console.error(`Old Hand sign-off audit copy not saved: ${err?.name ?? 'Error'}`);
     }
 
     // Second copy by asset (last 10), read later as "parts used last time". Same rule as above:
@@ -377,7 +377,7 @@ export function createService({ requestJira, requestConfluence, route, storage, 
         await storage.set(key, [entry, ...others].slice(0, MAX_ASSET_SIGNOFFS_KEPT));
       } catch (err) {
         assetCopySaved = false;
-        console.error(`FieldOps sign-off asset copy not saved: ${err?.name ?? 'Error'}`);
+        console.error(`Old Hand sign-off asset copy not saved: ${err?.name ?? 'Error'}`);
       }
     }
 
@@ -407,7 +407,7 @@ export function createService({ requestJira, requestConfluence, route, storage, 
       );
       return { labelsAdded: true };
     } catch (err) {
-      console.error(`FieldOps sign-off labels not added: ${err instanceof HttpError ? err.message : (err?.name ?? 'Error')}`);
+      console.error(`Old Hand sign-off labels not added: ${err instanceof HttpError ? err.message : (err?.name ?? 'Error')}`);
       if (err instanceof HttpError && (err.status === 401 || err.status === 403)) return { labelsAdded: false, labelsNote: LABELS_NO_EDIT };
       if (err instanceof HttpError && (err.status === 400 || err.status === 404)) return { labelsAdded: false, labelsNote: LABELS_REFUSED };
       return { labelsAdded: false, labelsNote: LABELS_FAILED };

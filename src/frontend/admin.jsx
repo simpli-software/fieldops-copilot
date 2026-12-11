@@ -10,7 +10,7 @@ async function call(name, payload) {
   try {
     return (await invoke(name, payload)) ?? { error: 'No response' };
   } catch {
-    return { error: 'Could not reach FieldOps Copilot. Reload the page and try again.' };
+    return { error: 'Could not reach Old Hand. Reload the page and try again.' };
   }
 }
 
@@ -43,12 +43,12 @@ function Checklist({ setup }) {
       {!setup.confluenceReachable && (
         <SectionMessage appearance="warning">
           <Text>
-            FieldOps Copilot could not reach Confluence. Install the app on Confluence as well as Jira, and make sure you can open Confluence, so it can find repair procedures.
+            Old Hand could not reach Confluence. Install the app on Confluence as well as Jira, and make sure you can open Confluence, so it can find repair procedures.
           </Text>
         </SectionMessage>
       )}
       <Text>
-        <Lozenge>Check</Lozenge> Enable the FieldOps Copilot MCP tools in Atlassian Administration so Rovo and other MCP clients can use them.
+        <Lozenge>Check</Lozenge> Enable the Old Hand MCP tools in Atlassian Administration so Rovo and other MCP clients can use them.
       </Text>
     </Stack>
   );
@@ -89,7 +89,7 @@ function DemoData() {
   return (
     <Stack space="space.200">
       <Heading as="h3" size="small">Demo data</Heading>
-      <Text>Creates 4 sample tickets and 2 repair procedure pages so you can try FieldOps Copilot straight away. Running it again only adds what is missing.</Text>
+      <Text>Creates 4 sample tickets and 2 repair procedure pages so you can try Old Hand straight away. Running it again only adds what is missing.</Text>
       <Field id="demoProjectKey" label="Jira project key" help="The project that will get the sample tickets, for example FLEET." value={projectKey} onChange={setProjectKey} />
       <Field id="demoSpaceKey" label="Confluence space key" help="The space that will get the sample pages, for example OPS." value={spaceKey} onChange={setSpaceKey} />
       {error && <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage>}
@@ -101,7 +101,7 @@ function DemoData() {
               {result.failed > 0
                 ? `${result.failed} item${result.failed === 1 ? '' : 's'} could not be created. Click Load demo data again to finish.`
                 : result.items.some((i) => i.status === 'untouched')
-                  ? 'Demo data is ready, except for a page that already existed and was left unchanged. If it came from an earlier demo load, add the label fieldops-demo to it and run again.'
+                  ? 'Demo data is ready, except for a page that already existed and was left unchanged. If it came from an earlier demo load, add the label oldhand-demo to it and run again.'
                   : 'Demo data is ready.'}
               {result.demoTickets.forklift ? ` Open the forklift ticket ${result.demoTickets.forklift} to see the panel.` : ''}
             </Text>
@@ -116,7 +116,7 @@ function DemoData() {
           ))}
         </Stack>
       )}
-      <HelperMessage>To remove the demo data later, search Jira for the label fieldops-demo and delete those tickets, then search your Confluence space for the label fieldops-demo and delete those two pages.</HelperMessage>
+      <HelperMessage>To remove the demo data later, search Jira for the label oldhand-demo and delete those tickets, then search your Confluence space for the label oldhand-demo and delete those two pages.</HelperMessage>
     </Stack>
   );
 }

@@ -20,7 +20,7 @@ async function call(name, payload) {
   try {
     return (await invoke(name, payload)) ?? { error: 'No response' };
   } catch {
-    return { error: 'Could not reach FieldOps Copilot. Reload the issue and try again.' };
+    return { error: 'Could not reach Old Hand. Reload the issue and try again.' };
   }
 }
 
@@ -279,7 +279,7 @@ function App() {
     }
   }, [pageId]);
 
-  if (!ctx) return <Spinner label="Loading FieldOps Copilot" />;
+  if (!ctx) return <Spinner label="Loading Old Hand" />;
   if (ctx.error) return <SectionMessage appearance="error"><Text>{ctx.error}</Text></SectionMessage>;
 
   return (

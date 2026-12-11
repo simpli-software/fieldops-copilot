@@ -8,7 +8,7 @@ import { isConsentError } from './errors.js';
 import { createSeeder } from './seed.js';
 import { InputError } from './service.js';
 
-const NOT_ADMIN = 'Only Jira administrators can view or change FieldOps Copilot settings.';
+const NOT_ADMIN = 'Only Jira administrators can view or change Old Hand settings.';
 const CHECK_FAILED = 'Could not confirm that you are a Jira administrator, so nothing was changed. Try again.';
 
 /**
@@ -22,7 +22,7 @@ export function createAdminApi({ requestJira, requestConfluence, route, storage 
       if (res.ok) granted = (await res.json())?.permissions?.ADMINISTER?.havePermission === true;
     } catch (err) {
       if (isConsentError(err)) throw err; // the platform shows the "Allow access" prompt
-      console.error(`FieldOps admin check failed: ${err?.name ?? 'Error'}`);
+      console.error(`Old Hand admin check failed: ${err?.name ?? 'Error'}`);
       throw new InputError(CHECK_FAILED);
     }
     if (!granted) throw new InputError(NOT_ADMIN);

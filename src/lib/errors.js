@@ -19,7 +19,7 @@ export async function safely(fn, { rethrowConsent = true } = {}) {
     if (rethrowConsent && isConsentError(err)) throw err;
     if (err instanceof InputError) return { error: err.message };
     const msg = typeof err?.message === 'string' && SAFE_MESSAGE.test(err.message) ? err.message : (err?.name ?? 'Error');
-    console.error(`FieldOps error: ${msg}`);
+    console.error(`Old Hand error: ${msg}`);
     return { error: 'Something went wrong talking to Jira or Confluence. Try again.' };
   }
 }
