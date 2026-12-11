@@ -14,7 +14,8 @@ import {
   isValidIssueKey, normaliseAssetId, normaliseList, parseSop, rankSops, sopQuery, summariseHistory,
 } from './matcher.js';
 import { loadConfig } from './config.js';
-import { buildSignoffAdf, buildSignoffRecord } from './signoff.js';
+import { HttpError, json, JSON_HEADERS } from './http.js';
+import { buildSignoffAdf, buildSignoffRecord, INTERNAL_COMMENT_PROPERTIES } from './signoff.js';
 
 const MAX_SIGNOFFS_KEPT = 20;
 const TECH_MAX = 100;
@@ -30,21 +31,6 @@ const NOT_FOUND_READ = 'Issue not found, or you do not have permission to view i
 const DESCRIPTION_MAX = 1000;
 
 export class InputError extends Error {}
-
-class HttpError extends Error {
-  constructor(what, status) {
-    super(`${what} failed with HTTP ${status}`);
-    this.status = status;
-  }
-}
-
-async function json(res, what) {
-  // Status only: never echo response bodies, they can hold customer data.
-  if (!res.ok) throw new HttpError(what, res.status);
-  return res.status === 204 ? null : res.json();
-}
-
-const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/json' };
 
 /**
  * deps: {
@@ -294,7 +280,7 @@ export function createService({ requestJira, requestConfluence, route, storage, 
           body: buildSignoffAdf(record),
           // Internal note on Jira Service Management, so customers do not see it.
           // On other Jira projects this is stored as a plain comment property.
-          properties: [{ key: 'sd.public.comment', value: { internal: true } }],
+          properties: INTERNAL_COMMENT_PROPERTIES,
         }),
       }),
       'Posting comment',

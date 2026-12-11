@@ -1,8 +1,8 @@
 # FieldOps Copilot demo script
 
-Target length: about 4:00. Hard limit: under 5:00.
+Target length: about 4:25. Hard limit: under 5:00.
 
-The script has two parts. The Jira panel comes first (0:20 to 2:40). Claude Code and the MCP tools come second (2:40 to 3:45). The close follows.
+The script has two parts. The Jira panel comes first (0:20 to 3:05). Claude Code and the MCP tools come second (3:05 to 4:10). The close follows.
 
 ## Prep checklist
 
@@ -15,6 +15,8 @@ Do this before you hit record.
 - To remove the demo data afterwards, search Jira and Confluence for the label `fieldops-demo` and delete those tickets and the two pages.
 - Check the repeat-failure alert on the forklift ticket. The demo data has two past ASSET-402 tickets plus the open one, so the alert should read "ASSET-402 has 3 tickets in the last 90 days". Use the count the panel shows in the narration.
 - Create one throwaway ticket with no asset ID in its summary or description. The demo data has no such ticket, and you need it for the Change shot.
+- Do not create the "new ticket" shot ticket before the panel shots: it counts as another ASSET-402 ticket, so the demo forklift ticket would show 4, not 3. Record the panel shots first. The automatic note on the new ticket says 4 (two past, the demo ticket, and the new one). Read the count from the note on screen. To record the shot again, create a fresh ticket.
+- In Settings, "Post a triage note on new tickets" must be on (it is by default). The note does not name or link the procedure. It says one is available in the FieldOps Copilot panel on the ticket.
 - Do a dry run of the sign-off on the throwaway ticket first. Each sign-off posts a new comment.
 - Run `claude mcp add --transport http fieldops https://mcp.atlassian.com/forge/<appId>`. In Claude Code, run `/mcp`, pick `fieldops`, and finish the sign-in.
 - Copy `SKILL.md` to `~/.claude/skills/fieldops-triage/SKILL.md`. No other MCP server is needed.
@@ -29,16 +31,17 @@ Do this before you hit record.
 | 0:35 to 1:15 | Asset history | Scroll to the asset history card. Show the repeat-failure alert, the past tickets and the last technician note. | "The history card lists past tickets for ASSET-402 from the last 90 days. The alert says ASSET-402 has 3 tickets in the last 90 days. The last technician note says: seal looks worn again. The team knows this is a repeat problem before anyone opens the forklift." |
 | 1:15 to 2:00 | Repair SOP | Scroll to the repair SOP card. Show the title, the safety items, then the steps. Tick the first two steps. Refresh the page. Show that the ticks are still there. | "The matching SOP is on the card. Safety comes first: lock out the key switch, wear PPE, lower the forks, and chock the wheels. The steps are checkboxes. I tick the first two. Now I refresh the page. The ticks stay, because they are saved for this issue." |
 | 2:00 to 2:25 | Sign-off | In the sign-off card, tick the part HC-4471-K from the SOP. Type a technician name. Click the sign-off button. Scroll to the new comment on the ticket. | "The sign-off card lists the parts from the SOP. I tick the seal kit, HC-4471-K. I type the technician's name, and one click posts the sign-off. The comment has the technician, the UTC time, the asset, the procedure, the completed steps, and the parts to order. It also mentions the user who submitted it." |
-| 2:25 to 2:40 | Change the asset | Open the throwaway ticket with no asset ID. Show the asset field and Load button. Type ASSET-402 and click Load. The history card loads. | "If a ticket has no asset tag, the panel asks for one. I type the asset ID and click Load. The history loads for that asset. On any ticket, Change switches to a different asset." |
-| 2:40 to 3:25 | Triage from Claude Code | Switch to the terminal. Run `/fieldops-triage` with the bus ticket key (the UNIT-12 ticket the demo data page listed). Show the history result, the SOP title, the safety items, the steps and the two part numbers. | "The same actions work from Claude Code. This is the bus ticket, UNIT-12. The skill reads the ticket, then checks the asset history. The demo data has no past tickets for UNIT-12, so there is no repeat warning. Next, the cooling SOP. Safety first: never open the radiator cap on a hot engine. Then the steps, and the parts TS-195-BUS and FB-8PK-1540." |
-| 3:25 to 3:45 | Sign-off from Claude Code | The skill asks for the technician name, the completed steps and the parts needed. It shows the exact text. Type yes. Show the commentId and signedAt in the output. Switch to the bus ticket in the browser and show the comment. | "The skill does not write anything on its own. It asks who did the work, which steps were done, and which parts are needed. It shows the exact text first. I confirm. The sign-off posts, and the comment appears on the bus ticket." |
-| 3:45 to 4:00 | Close | Show the repo page, with the SKILL.md file and the MIT licence visible. | "The matching is deterministic. The app does not use an AI model to match tickets. The code is MIT licensed, and the Claude Code skill is in the repo. Links are in the description." |
+| 2:25 to 2:50 | New ticket | Create a ticket in the demo project with the summary "Forklift ASSET-402 leaking again". Leave the description empty. Open it after a few seconds and show the FieldOps triage note in the comments. | "Now a new ticket. Nobody opens the panel. A technician reports the forklift leaking again. A few seconds later the app has already added an internal note. It says ASSET-402 has 4 tickets in the last 90 days and lists the earlier ticket keys. It points to the panel for the repair procedure. The note only holds counts and ticket keys. It never names or links a Confluence page. The panel shows the procedure to people who can open it." |
+| 2:50 to 3:05 | Change the asset | Open the throwaway ticket with no asset ID. Show the asset field and Load button. Type ASSET-402 and click Load. The history card loads. | "If a ticket has no asset tag, the panel asks for one. I type the asset ID and click Load. The history loads for that asset. On any ticket, Change switches to a different asset." |
+| 3:05 to 3:50 | Triage from Claude Code | Switch to the terminal. Run `/fieldops-triage` with the bus ticket key (the UNIT-12 ticket the demo data page listed). Show the history result, the SOP title, the safety items, the steps and the two part numbers. | "The same actions work from Claude Code. This is the bus ticket, UNIT-12. The skill reads the ticket, then checks the asset history. The demo data has no past tickets for UNIT-12, so there is no repeat warning. Next, the cooling SOP. Safety first: never open the radiator cap on a hot engine. Then the steps, and the parts TS-195-BUS and FB-8PK-1540." |
+| 3:50 to 4:10 | Sign-off from Claude Code | The skill asks for the technician name, the completed steps and the parts needed. It shows the exact text. Type yes. Show the commentId and signedAt in the output. Switch to the bus ticket in the browser and show the comment. | "The skill does not write anything on its own. It asks who did the work, which steps were done, and which parts are needed. It shows the exact text first. I confirm. The sign-off posts, and the comment appears on the bus ticket." |
+| 4:10 to 4:25 | Close | Show the repo page, with the SKILL.md file and the MIT licence visible. | "The matching is deterministic. The app does not use an AI model to match tickets. The code is MIT licensed, and the Claude Code skill is in the repo. Links are in the description." |
 
-Total: 4:00.
+Total: 4:25.
 
 ## Notes for the recording
 
 - Read every number on screen before you record the narration. The repeat-failure count and the part numbers must match the panel and the SOP exactly.
 - Do not say that the app uses AI. Claude Code runs the skill in the terminal, and that part does use a model. Say so only if you show it.
 - Put the links in the video description: the repo, the installation link from the Distribution page, and the README.
-- If a take runs long, cut the Change shot first. Keep the history alert, the SOP ticks and the sign-off.
+- If a take runs long, cut the Change shot first, then shorten the New ticket shot. Keep the history alert, the SOP ticks and the sign-off.

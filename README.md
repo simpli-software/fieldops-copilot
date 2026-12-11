@@ -36,6 +36,17 @@ Access works the same way everywhere: a user only ever sees or changes what Jira
 
 A site admin also has to turn the tools on (see [Enable the MCP server](#enable-the-mcp-server)). Only the four tools above are exposed.
 
+### Automatic triage note
+
+When a ticket is created (`avi:jira:created:issue`), the app can post one internal comment on it. It runs as the app, because a product event has no signed-in user, and it posts only if the ticket names an asset and either the asset has failed before or a repair procedure matches. The setting "Post a triage note on new tickets" turns it off.
+
+Everyone who can see the ticket can read the note, so it only says what they could already see:
+
+- The repeat-failure count looks at the same Jira project as the new ticket only, and skips any ticket that has a security level.
+- The note gives the count and a few issue keys. It never quotes the summary, description, comments or technician notes of other tickets.
+- The note never names or links a Confluence page. When a procedure matches it says only that a matching repair procedure is available in the FieldOps Copilot panel on the ticket. The panel runs as the person viewing it, so it shows the procedure only to people who can open it.
+- The note lists the keys and count of earlier tickets in the same project. On sites where people can see only their own tickets by means other than security levels, turn the note off.
+
 ## Requirements
 
 - Node.js 22 or later (`engines` in `package.json`).
@@ -251,7 +262,7 @@ The page starts with a setup checklist: whether Confluence can be reached (insta
 | Procedure space key | Optional. Letters and digits (up to 64), or a personal space such as `~abc123`. Only this space is searched. | empty (every space) |
 | Repeat window (days) | Whole number, 7 to 365 | 90 |
 | Repeat threshold (tickets) | Whole number, 2 to 10. Counts the current ticket. | 2 |
-| Automatic triage | On or off. Saved now; used by a later release. | on |
+| Post a triage note on new tickets | On or off. See "Automatic triage note". | on |
 
 If any field is invalid, the page names the field and saves nothing. Changes apply to the next panel load or MCP call.
 
@@ -286,7 +297,8 @@ Project layout:
 - `src/mcp/actions.js`: MCP action handlers.
 - `src/lib/matcher.js`: deterministic matching.
 - `src/lib/service.js`: shared Jira, Confluence and storage logic.
-- `src/lib/signoff.js`: builds the sign-off comment.
+- `src/lib/signoff.js`: builds the sign-off comment and the triage note.
+- `src/lib/auto-triage.js`, `src/triggers/issue-created.js`: the automatic triage note, run by the issue-created trigger.
 - `src/lib/seed.js`, `src/lib/demo-data.js`: the demo data button's back end and the demo content. `scripts/seed-demo.mjs`: the same seed from the command line.
 - `scripts/lint-offline.mjs`: offline manifest lint, run by `npm run gate`.
 - `test/`: vitest tests for the matcher, the service, a panel render smoke test and the demo data checks.

@@ -6,6 +6,7 @@
 import api, { __getRuntime, route } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';
 import { createAdminApi } from './admin.js';
+import { createAutoTriage } from './auto-triage.js';
 import { createService } from './service.js';
 
 const PAGE = 100;
@@ -73,5 +74,40 @@ export function adminApiAsUser() {
     requestConfluence: (path, init) => client.requestConfluence(path, init),
     route,
     storage,
+  });
+}
+
+// Claims live 30 days. A duplicate delivery of a creation event arrives within minutes, so the
+// claim only has to outlive the retry window; the expiry keeps storage from growing for ever.
+const CLAIM_TTL = { value: 30, unit: 'DAYS' };
+
+// kvs refuses a FAIL_IF_EXISTS write on an existing key with an API error; its exact status or
+// code is not documented (UNVERIFIED without a site), so match the likely ones.
+const isKeyExists = (err) => err?.responseDetails?.status === 409 || /exist|conflict/i.test(String(err?.code ?? ''));
+
+/** Atomic claim: true for the one caller that created the key, false if it already existed. */
+export async function claimOnce(key) {
+  try {
+    await kvs.set(key, true, { keyPolicy: 'FAIL_IF_EXISTS', ttl: CLAIM_TTL });
+    return true;
+  } catch (err) {
+    if (isKeyExists(err)) return false;
+    throw err;
+  }
+}
+
+/**
+ * The automatic triage note. App mode with NO caller (a product event has no user): it applies
+ * its own disclosure rules instead of per-caller checks. Only the issue-created trigger imports
+ * this; do not use it from a resolver or an MCP action.
+ */
+export function autoTriageAsApp() {
+  const client = api.asApp();
+  return createAutoTriage({
+    requestJira: (path, init) => client.requestJira(path, init),
+    requestConfluence: (path, init) => client.requestConfluence(path, init),
+    route,
+    storage,
+    claim: claimOnce,
   });
 }

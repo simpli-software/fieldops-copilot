@@ -41,3 +41,31 @@ export function buildSignoffAdf(record) {
   content.push(para(text(`Recorded by FieldOps Copilot via ${record.source === 'mcp' ? 'MCP' : 'issue panel'}.`, [{ type: 'em' }])));
   return { type: 'doc', version: 1, content };
 }
+
+// Comment properties shared by every comment FieldOps posts. On Jira Service Management this
+// makes the comment an internal note, so customers do not see it; on other Jira projects it is
+// stored as a plain comment property.
+export const INTERNAL_COMMENT_PROPERTIES = [{ key: 'sd.public.comment', value: { internal: true } }];
+
+/**
+ * The automatic triage note (Atlassian Document Format). Pure.
+ * It carries counts and issue keys only. A matching procedure is never named or linked: the note
+ * only says one is available in the panel, which checks each viewer's own permissions.
+ * note: { assetId, repeat: { count, windowDays, keys } | null, procedure: boolean }
+ */
+export function buildTriageNoteAdf({ assetId, repeat, procedure }) {
+  const strong = [{ type: 'strong' }];
+  const content = [{ type: 'heading', attrs: { level: 3 }, content: [text('FieldOps triage note')] }];
+  if (repeat) {
+    content.push(para(
+      text('Repeat failure: ', strong),
+      text(`${assetId} has ${repeat.count} tickets in the last ${repeat.windowDays} days, including this one.`),
+    ));
+    if (repeat.keys.length) content.push(para(text('Earlier tickets: ', strong), text(repeat.keys.join(', '))));
+  }
+  if (procedure) {
+    content.push(para(text('Procedure: ', strong), text('a matching repair procedure is available in the FieldOps Copilot panel on this ticket.')));
+  }
+  content.push(para(text('Posted automatically by FieldOps Copilot when the ticket was created.', [{ type: 'em' }])));
+  return { type: 'doc', version: 1, content };
+}
