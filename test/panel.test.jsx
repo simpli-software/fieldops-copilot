@@ -132,7 +132,7 @@ describe('sign-off consequences in the panel', () => {
   const EMPTY = { assetType: 'forklift', symptom: 'hydraulics', cql: 'x', matches: [], nextStep: NEXT };
   const type = (root, name, value) => act(async () => byType(root, 'Textfield').find((t) => t.props.name === name).props.onChange({ target: { value } }));
 
-  it('shows the time between failures and the parts used last time as plain text with the source key', async () => {
+  it('shows the time between failures and the parts requested on the source ticket as plain text with its key', async () => {
     fakeResolver({
       getAssetHistory: ({ assetId }) => ({
         assetId, failuresInWindow: 1, windowDays: 90, totalTickets: 2, repeatFailure: false, tickets: [], lastTechnicianNote: null,
@@ -142,8 +142,8 @@ describe('sign-off consequences in the panel', () => {
     });
     const out = texts(await mount());
     expect(out).toContain('about 12 days between failures');
-    expect(out).toContain('Parts used last time');
-    expect(out).toContain('FLEET-7');
+    expect(out).toContain('Parts requested on ","FLEET-7');
+    expect(out).not.toContain('last time');
     expect(out).toContain('2026-11-20');
     expect(out).toContain('HC-4471-K, <b>seal</b>'); // a string child, never markup
   });
@@ -151,7 +151,7 @@ describe('sign-off consequences in the panel', () => {
   it('shows neither line when the history has no figure and no visible parts', async () => {
     fakeResolver({ getAssetHistory: ({ assetId }) => ({ assetId, failuresInWindow: 1, windowDays: 90, totalTickets: 1, repeatFailure: false, tickets: [], lastTechnicianNote: null, mtbfText: null, partsLastTime: null }) });
     const out = texts(await mount());
-    expect(out).not.toContain('Parts used last time');
+    expect(out).not.toContain('Parts requested on');
     expect(out).not.toContain('between failures');
   });
 
@@ -187,6 +187,25 @@ describe('sign-off consequences in the panel', () => {
   it('does not show the search box while a procedure is matched', async () => {
     fakeResolver();
     expect(texts(await mount())).not.toContain('Search procedures');
+  });
+
+  it('falls back to its own wording when a search with no match comes back without a next step', async () => {
+    fakeResolver({ findRepairSop: () => ({ assetType: 'forklift', symptom: 'hydraulics', cql: 'x', matches: [] }) });
+    const out = texts(await mount());
+    expect(out).toContain('Search again below');
+    expect(out).toContain('Search procedures');
+  });
+
+  it('says why no asset copy was kept, without calling the sign-off failed', async () => {
+    fakeResolver({ signOff: (p) => ({ ok: true, issueKey: 'FLEET-9', signedAt: 'T', partsRequested: p.partsNeeded, assetCopySaved: false, assetCopyNote: 'The sign-off was posted, but this ticket does not name that asset, so its parts are not kept for the asset\'s later tickets.', labelsAdded: true }) });
+    const root = await mount();
+    await act(async () => byType(root, 'Checkbox').find((b) => b.props.name === 's-1a').props.onChange({ target: { checked: true } }));
+    await act(async () => byType(root, 'Textfield').find((t) => t.props.name === 'technician').props.onChange({ target: { value: 'Ana' } }));
+    await act(async () => byType(root, 'LoadingButton')[0].props.onClick());
+    await flush();
+    const out = texts(root);
+    expect(out).toContain('Signed off');
+    expect(out).toContain('does not name that asset');
   });
 
   it('warns, without calling the sign-off failed, when the labels were not added', async () => {

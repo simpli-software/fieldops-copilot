@@ -83,7 +83,7 @@ function HistoryCard({ history }) {
             {history.mtbfText && <Text>This asset: {history.mtbfText}.</Text>}
             {history.partsLastTime && (
               <Text>
-                <Strong>Parts used last time</Strong> ({history.partsLastTime.issueKey}, {fmtDate(history.partsLastTime.signedAt)}): {history.partsLastTime.parts.join(', ')}
+                <Strong>Parts requested on {history.partsLastTime.issueKey}</Strong> ({fmtDate(history.partsLastTime.signedAt)}): {history.partsLastTime.parts.join(', ')}
               </Text>
             )}
             {history.tickets.slice(0, 3).map((t) => (
@@ -211,6 +211,9 @@ function SignoffCard({ ctxAsset, sop, checked }) {
           <SectionMessage appearance="success" title="Signed off">
             <Text>Comment added to {result.issueKey} at {result.signedAt}. {result.partsRequested.length} part(s) requested.</Text>
           </SectionMessage>
+        )}
+        {result?.ok && result.assetCopyNote && (
+          <SectionMessage appearance="warning"><Text>{result.assetCopyNote}</Text></SectionMessage>
         )}
         {result?.ok && result.labelsAdded === false && (
           <SectionMessage appearance="warning"><Text>{result.labelsNote ?? 'The labels were not added.'}</Text></SectionMessage>

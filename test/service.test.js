@@ -253,7 +253,7 @@ describe('checklist', () => {
   });
 });
 
-const issue9 = { 'FLEET-9': { id: '10042', key: 'FLEET-9' } };
+const issue9 = { 'FLEET-9': { id: '10042', key: 'FLEET-9', fields: { summary: 'Forklift ASSET-402 hydraulic leak', description: null } } };
 const signoff = (over = {}) => ({ issueKey: 'FLEET-9', technician: 'Ana', completedSteps: ['a'], ...over });
 
 describe('logDiagnosticSignoff', () => {
@@ -552,7 +552,11 @@ describe('sign-off labels', () => {
 });
 
 describe('asset copy of sign-offs', () => {
-  it('keeps the last 10, newest first, under the normalised asset id', async () => {
+  const taggedIn = (fields) => ({ 'FLEET-9': { id: '10042', key: 'FLEET-9', fields } });
+  const adf = (t) => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: t }] }] });
+  const assetKeys = (storage) => [...storage._m.keys()].filter((k) => k.startsWith('asset-signoffs:'));
+
+  it('keeps the last 10, newest first, under the normalised asset id, with no procedure title', async () => {
     const { svc, storage } = make({ requestJira: jiraSite({ issues: issue9 }) });
     for (let i = 0; i < 12; i++) {
       await svc.logDiagnosticSignoff(signoff({ assetId: 'asset_402', partsNeeded: [`part-${i}`], sopTitle: 'SOP: Forklift' }));
@@ -560,8 +564,53 @@ describe('asset copy of sign-offs', () => {
     const kept = await storage.get('asset-signoffs:ASSET-402');
     expect(kept).toHaveLength(10);
     expect(kept.map((e) => e.partsNeeded[0])).toEqual(Array.from({ length: 10 }, (_, i) => `part-${11 - i}`));
-    expect(kept[0]).toEqual({ issueId: '10042', issueKey: 'FLEET-9', signedAt: '2026-12-10T12:00:00.000Z', partsNeeded: ['part-11'], sopTitle: 'SOP: Forklift' });
-    expect([...storage._m.keys()].filter((k) => k.startsWith('asset-signoffs:'))).toEqual(['asset-signoffs:ASSET-402']);
+    expect(kept[0]).toEqual({ issueId: '10042', issueKey: 'FLEET-9', signedAt: '2026-12-10T12:00:00.000Z', partsNeeded: ['part-11'] });
+    expect(JSON.stringify([...storage._m.entries()].filter(([k]) => k.startsWith('asset-signoffs:')))).not.toContain('sopTitle');
+    expect(assetKeys(storage)).toEqual(['asset-signoffs:ASSET-402']);
+    // The per-issue audit copy and the comment still carry the procedure title.
+    expect((await storage.get('signoffs:10042'))[0].sopTitle).toBe('SOP: Forklift');
+  });
+
+  it('writes the copy when the asset tag is in the summary', async () => {
+    const { svc, storage } = make({ requestJira: jiraSite({ issues: taggedIn({ summary: 'Forklift ASSET-402 leak', description: null }) }) });
+    const r = await svc.logDiagnosticSignoff(signoff({ assetId: 'ASSET-402', partsNeeded: ['P-1'] }));
+    expect(r.assetCopySaved).toBe(true);
+    expect(r.assetCopyNote).toBeUndefined();
+    expect(assetKeys(storage)).toEqual(['asset-signoffs:ASSET-402']);
+  });
+
+  it('writes the copy when the asset tag is only in the description', async () => {
+    const { svc, storage } = make({ requestJira: jiraSite({ issues: taggedIn({ summary: 'Hydraulic leak', description: adf('Unit is Asset 402 in bay 3') }) }) });
+    const r = await svc.logDiagnosticSignoff(signoff({ assetId: 'ASSET-402', partsNeeded: ['P-1'] }));
+    expect(r.assetCopySaved).toBe(true);
+    expect(assetKeys(storage)).toEqual(['asset-signoffs:ASSET-402']);
+  });
+
+  it('writes the copy for any asset the ticket names, not only the first', async () => {
+    const { svc, storage } = make({ requestJira: jiraSite({ issues: taggedIn({ summary: 'ASSET-402 towing ASSET-9', description: null }) }) });
+    expect((await svc.logDiagnosticSignoff(signoff({ assetId: 'asset-9', partsNeeded: ['P-1'] }))).assetCopySaved).toBe(true);
+    expect(assetKeys(storage)).toEqual(['asset-signoffs:ASSET-9']);
+  });
+
+  it('keeps the sign-off but writes no asset copy, and says why, when the override is not in the ticket text', async () => {
+    const requestJira = jiraSite({ issues: taggedIn({ summary: 'Forklift ASSET-402 leak', description: null }) });
+    const { svc, storage } = make({ requestJira });
+    const r = await svc.logDiagnosticSignoff(signoff({ assetId: 'ASSET-777', partsNeeded: ['P-1'] }));
+    expect(r).toMatchObject({ ok: true, commentId: '10001', auditCopySaved: true, assetCopySaved: false, labelsAdded: true });
+    expect(r.assetCopyNote).toMatch(/does not name that asset/);
+    expect(assetKeys(storage)).toEqual([]);
+    expect(commentCalls(requestJira)).toHaveLength(1);
+    expect(labelCalls(requestJira)).toHaveLength(1);
+    expect(await storage.get('signoffs:10042')).toHaveLength(1);
+  });
+
+  it('writes no copy when the tag only matches a prefix that was removed from the settings', async () => {
+    const requestJira = jiraSite({ issues: taggedIn({ summary: 'Forklift ASSET-402 leak', description: null }) });
+    const { svc, storage } = make({ requestJira });
+    await storage.set('config', { assetPrefixes: ['UNIT'] });
+    const r = await svc.logDiagnosticSignoff(signoff({ assetId: 'ASSET-402', partsNeeded: ['P-1'] }));
+    expect(r).toMatchObject({ ok: true, assetCopySaved: false });
+    expect(assetKeys(storage)).toEqual([]);
   });
 
   it('stores nothing without a valid asset id, and never builds a key from raw input', async () => {
@@ -570,7 +619,7 @@ describe('asset copy of sign-offs', () => {
     const odd = await svc.logDiagnosticSignoff(signoff({ assetId: '../signoffs:10042' }));
     expect(none.assetCopySaved).toBeNull();
     expect(odd.assetCopySaved).toBeNull();
-    expect([...storage._m.keys()].some((k) => k.startsWith('asset-signoffs:'))).toBe(false);
+    expect(assetKeys(storage)).toEqual([]);
   });
 
   it('reports a failed asset copy without failing the sign-off or repeating the comment', async () => {
@@ -584,21 +633,47 @@ describe('asset copy of sign-offs', () => {
     expect(commentCalls(requestJira)).toHaveLength(1);
     log.mockRestore();
   });
+
+  it('two sign-offs for one asset at the same moment never fail or repeat a sign-off; one entry may be lost', async () => {
+    const requestJira = jiraSite({ issues: issue9 });
+    const base = memoryStorage();
+    // Reads yield before answering, so both sign-offs read the list before either writes it.
+    const storage = { ...base, get: async (k) => { const v = await base.get(k); await new Promise((r) => setTimeout(r, 5)); return v; } };
+    const { svc } = make({ requestJira, storage });
+    const [a, b] = await Promise.all([
+      svc.logDiagnosticSignoff(signoff({ assetId: 'ASSET-402', partsNeeded: ['P-A'] })),
+      svc.logDiagnosticSignoff(signoff({ assetId: 'ASSET-402', partsNeeded: ['P-B'] })),
+    ]);
+    expect(a).toMatchObject({ ok: true, assetCopySaved: true });
+    expect(b).toMatchObject({ ok: true, assetCopySaved: true });
+    expect(commentCalls(requestJira)).toHaveLength(2); // one comment per sign-off, none repeated
+    expect((await base.get('asset-signoffs:ASSET-402')).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('cannot be used to plant parts on another asset, or to push out its genuine entries', async () => {
+    const requestJira = jiraSite({ issues: taggedIn({ summary: 'Forklift ASSET-1 leak', description: null }) });
+    const { svc, storage } = make({ requestJira });
+    storage._m.set('asset-signoffs:ASSET-2', [{ issueId: '7', issueKey: 'FLEET-7', signedAt: '2026-11-17T09:00:00.000Z', partsNeeded: ['GENUINE'] }]);
+    for (let i = 0; i < 10; i++) {
+      const r = await svc.logDiagnosticSignoff(signoff({ assetId: 'ASSET-2', partsNeeded: [`PLANTED-${i}`] }));
+      expect(r).toMatchObject({ ok: true, assetCopySaved: false });
+    }
+    expect(await storage.get('asset-signoffs:ASSET-2')).toEqual([{ issueId: '7', issueKey: 'FLEET-7', signedAt: '2026-11-17T09:00:00.000Z', partsNeeded: ['GENUINE'] }]);
+    expect(JSON.stringify([...storage._m.entries()].filter(([k]) => k.startsWith('asset-signoffs:')))).not.toContain('PLANTED');
+  });
 });
 
 describe('parts used last time', () => {
-  const entry = (id, over = {}) => ({ issueId: String(id), issueKey: `FLEET-${id}`, signedAt: `2026-11-${10 + (id % 10)}T09:00:00.000Z`, partsNeeded: [`P-${id}`], sopTitle: 'Private page title', ...over });
-  // A site whose "id in (...)" search shows only the listed ids; every other search returns the asset's tickets.
-  function site({ visible, stored, search = [] }) {
+  const entry = (id, over = {}) => ({ issueId: String(id), issueKey: `FLEET-${id}`, signedAt: `2026-11-${10 + (id % 10)}T09:00:00.000Z`, partsNeeded: [`P-${id}`], ...over });
+  const tk = (id, over = {}) => ({ id: String(id), key: `FLEET-${id}`, fields: { summary: 's', status: { name: 'Done' }, created: `2026-11-${10 + (id % 10)}T09:00:00Z` }, ...over });
+  // A site where the asset's history search returns `list`. As the app, the caller may browse only `visible`.
+  // `history` can be replaced to make the search fail. Every request is recorded in requestJira.
+  function site({ list, stored, visible = null, history = null }) {
     const requestJira = vi.fn(async (path, init) => {
-      if (path === '/rest/api/3/search/jql' && JSON.parse(init.body).jql.startsWith('id in')) {
-        const ids = JSON.parse(init.body).jql.match(/\(([^)]*)\)/)[1].split(',');
-        return ok({ issues: ids.filter((i) => visible.includes(i)).map((id) => ({ id })) });
-      }
-      if (path === '/rest/api/3/search/jql') return ok({ issues: search });
+      if (path === '/rest/api/3/search/jql') return history ? history() : ok({ issues: list });
       if (path.startsWith('/rest/api/3/permissions/check')) {
         const body = JSON.parse(init.body);
-        return ok({ projectPermissions: body.projectPermissions.map((pp) => ({ permission: pp.permissions[0], issues: pp.issues.filter((i) => visible.includes(String(i))) })) });
+        return ok({ projectPermissions: body.projectPermissions.map((pp) => ({ permission: pp.permissions[0], issues: pp.issues.filter((i) => visible === null || visible.includes(String(i))) })) });
       }
       throw new Error(`unexpected ${path}`);
     });
@@ -606,120 +681,132 @@ describe('parts used last time', () => {
     storage._m.set('asset-signoffs:ASSET-402', stored);
     return { requestJira, storage };
   }
-  const idJql = (requestJira) => requestJira.mock.calls.map(([, init]) => init?.body && JSON.parse(init.body).jql).filter((j) => j?.startsWith('id in'));
+  const run = (s, opts = {}, args = { assetId: 'ASSET-402', currentKey: 'FLEET-9' }) => make({ requestJira: s.requestJira, storage: s.storage, ...opts }).svc.getAssetHistory(args);
+  const sentJql = (requestJira) => requestJira.mock.calls.map(([, init]) => init?.body && JSON.parse(init.body).jql).filter(Boolean);
+  const MODES = [['the user', {}], ['the app', { actor: { accountId: CALLER } }]];
 
-  it('shows the parts, date and source key from the newest visible earlier sign-off, with one id search as the user', async () => {
-    const { requestJira, storage } = site({ visible: ['7', '8'], stored: [entry(8, { partsNeeded: [] }), entry(7), entry(6)] });
-    const { svc } = make({ requestJira, storage });
-    const h = await svc.getAssetHistory({ assetId: 'ASSET-402', currentKey: 'FLEET-9' });
+  it.each(MODES)('as %s, shows the parts, date and live key of the newest entry whose source is in the history list', async (_n, opts) => {
+    const s = site({ list: [tk(9), tk(7), tk(6)], stored: [entry(8, { partsNeeded: [] }), entry(7), entry(6)] });
+    const h = await run(s, opts);
     expect(h.partsLastTime).toEqual({ parts: ['P-7'], signedAt: '2026-11-17T09:00:00.000Z', issueKey: 'FLEET-7' });
-    expect(idJql(requestJira)).toEqual(['id in (7,6)']); // an entry with no parts is not queried
-    expect(JSON.stringify(h)).not.toContain('Private page title');
-    expect(JSON.stringify(h)).not.toContain('sopTitle');
+    expect(Object.keys(h.partsLastTime).sort()).toEqual(['issueKey', 'parts', 'signedAt']);
   });
 
-  it('as the user, hides parts from an issue they cannot see and falls back to an older visible one', async () => {
-    const { requestJira, storage } = site({ visible: ['6'], stored: [entry(7), entry(6)] });
-    const { svc } = make({ requestJira, storage });
-    expect((await svc.getAssetHistory({ assetId: 'ASSET-402' })).partsLastTime).toMatchObject({ issueKey: 'FLEET-6' });
-    const none = site({ visible: [], stored: [entry(7), entry(6)] });
-    const h = await make({ requestJira: none.requestJira, storage: none.storage }).svc.getAssetHistory({ assetId: 'ASSET-402' });
+  it.each(MODES)('as %s, sends no id-in query: only the asset history search', async (_n, opts) => {
+    const s = site({ list: [tk(7)], stored: [entry(7), entry(6)] });
+    await run(s, opts);
+    expect(sentJql(s.requestJira)).toHaveLength(1);
+    expect(sentJql(s.requestJira)[0]).not.toMatch(/id in \(/i);
+  });
+
+  it('as the user, hides an entry whose source is not in the list (invisible, deleted or another asset) and falls back to an older one', async () => {
+    const s = site({ list: [tk(6)], stored: [entry(7), entry(6)] });
+    expect((await run(s)).partsLastTime).toMatchObject({ issueKey: 'FLEET-6' });
+    const none = site({ list: [tk(5)], stored: [entry(7), entry(6)] });
+    const h = await run(none);
     expect(h.partsLastTime).toBeNull();
     expect(JSON.stringify(h)).not.toContain('P-7');
+    expect((await run(site({ list: [], stored: [entry(7)] }))).partsLastTime).toBeNull();
   });
 
-  it('as the app, hides parts from an issue the caller cannot browse', async () => {
-    const hidden = site({ visible: [], stored: [entry(7)] });
-    const a = make({ requestJira: hidden.requestJira, storage: hidden.storage, actor: { accountId: CALLER } });
-    const h = await a.svc.getAssetHistory({ assetId: 'ASSET-402' });
+  it('as the app, hides an entry whose source the caller cannot browse even though it is in the search result', async () => {
+    const s = site({ list: [tk(7), tk(6)], visible: ['6'], stored: [entry(7), entry(6)] });
+    expect((await run(s, { actor: { accountId: CALLER } })).partsLastTime).toMatchObject({ issueKey: 'FLEET-6' });
+    const hidden = site({ list: [tk(7)], visible: [], stored: [entry(7)] });
+    const h = await run(hidden, { actor: { accountId: CALLER } });
     expect(h.partsLastTime).toBeNull();
     expect(JSON.stringify(h)).not.toContain('P-7');
-    expect(idJql(hidden.requestJira)).toEqual([]); // app mode uses the per-caller permission check
-    const shown = site({ visible: ['7'], stored: [entry(7)] });
-    const b = make({ requestJira: shown.requestJira, storage: shown.storage, actor: { accountId: CALLER } });
-    expect((await b.svc.getAssetHistory({ assetId: 'ASSET-402' })).partsLastTime).toMatchObject({ issueKey: 'FLEET-7' });
-    const check = shown.requestJira.mock.calls.filter(([p]) => p.includes('permissions/check')).map(([, i]) => JSON.parse(i.body));
-    expect(check.at(-1)).toEqual({ accountId: CALLER, projectPermissions: [{ permissions: ['BROWSE_PROJECTS'], issues: [7] }] });
+    const check = s.requestJira.mock.calls.filter(([p]) => p.includes('permissions/check'));
+    expect(check).toHaveLength(1); // the one per-caller check on the history list, nothing extra for parts
   });
 
-  it('shows nothing, and still returns the history, when the visibility check errors (both modes)', async () => {
+  it.each(MODES)('as %s, shows nothing when the history search errors: the history call fails and no parts come out', async (_n, opts) => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const stored = [entry(7)];
-    const user = site({ visible: ['7'], stored });
-    const base = user.requestJira;
-    const failIds = vi.fn(async (path, init) => (path === '/rest/api/3/search/jql' && JSON.parse(init.body).jql.startsWith('id in') ? fail(500) : base(path, init)));
-    const a = await make({ requestJira: failIds, storage: user.storage }).svc.getAssetHistory({ assetId: 'ASSET-402' });
-    expect(a).toMatchObject({ assetId: 'ASSET-402', partsLastTime: null });
-
-    const app = site({ visible: ['7'], stored });
-    let checks = 0;
-    const failFirstCheck = vi.fn(async (path, init) => (path.includes('permissions/check') && ++checks === 1 ? fail(500) : app.requestJira(path, init)));
-    const b = await make({ requestJira: failFirstCheck, storage: app.storage, actor: { accountId: CALLER } }).svc.getAssetHistory({ assetId: 'ASSET-402' });
-    expect(b.partsLastTime).toBeNull();
-    expect(JSON.stringify([a, b])).not.toContain('P-7');
+    const s = site({ list: [tk(7)], stored: [entry(7)], history: () => fail(500) });
+    await expect(run(s, opts)).rejects.toThrow();
     log.mockRestore();
+  });
+
+  it('as the app, shows nothing when the per-caller permission check errors', async () => {
+    const s = site({ list: [tk(7)], stored: [entry(7)] });
+    const failing = vi.fn(async (path, init) => (path.includes('permissions/check') ? fail(500) : s.requestJira(path, init)));
+    await expect(run({ requestJira: failing, storage: s.storage }, { actor: { accountId: CALLER } })).rejects.toThrow();
+  });
+
+  it.each(MODES)('as %s, shows nothing when the list was cut off before the source ticket', async (_n, opts) => {
+    const newest = Array.from({ length: 50 }, (_, i) => tk(200 + i));
+    const s = site({ list: newest, stored: [entry(7)] });
+    const h = await run(s, opts);
+    expect(h.truncated).toBe(true);
+    expect(h.partsLastTime).toBeNull();
+  });
+
+  it.each(MODES)('as %s, never shows the ticket being viewed as its own earlier sign-off, matched by issue id', async (_n, opts) => {
+    const s = site({ list: [tk(9), tk(7)], stored: [entry(9), entry(7)] });
+    expect((await run(s, opts)).partsLastTime.issueKey).toBe('FLEET-7');
+    // The stored key is out of date (the ticket was moved), so only the id can tell it is the same ticket.
+    const moved = site({ list: [tk(9)], stored: [entry(9, { issueKey: 'OLD-1' })] });
+    expect((await run(moved, opts)).partsLastTime).toBeNull();
+  });
+
+  it.each(MODES)('as %s, shows the live key of a moved ticket, not the stored one', async (_n, opts) => {
+    const s = site({ list: [tk(7, { key: 'NEW-70' })], stored: [entry(7, { issueKey: 'OLD-7' })] });
+    const h = await run(s, opts);
+    expect(h.partsLastTime.issueKey).toBe('NEW-70');
+    expect(JSON.stringify(h)).not.toContain('OLD-7');
+  });
+
+  it('shows an entry from a ticket created after the one being viewed, by key and date (wording is true both ways)', async () => {
+    const s = site({ list: [tk(9, { fields: { summary: 's', status: { name: 'Open' }, created: '2026-11-01T00:00:00Z' } }), tk(7)], stored: [entry(7)] });
+    expect((await run(s)).partsLastTime).toEqual({ parts: ['P-7'], signedAt: '2026-11-17T09:00:00.000Z', issueKey: 'FLEET-7' });
+  });
+
+  it('never returns or keeps a procedure title, even from an older stored entry', async () => {
+    const s = site({ list: [tk(7)], stored: [entry(7, { sopTitle: 'Private page title' })] });
+    const h = await run(s);
+    expect(JSON.stringify(h)).not.toMatch(/sopTitle|Private page title/);
   });
 
   it('shows nothing when storage cannot be read', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { requestJira, storage } = site({ visible: ['7'], stored: [entry(7)] });
-    const broken = { ...storage, get: async () => { throw new Error('KVS down'); } };
-    const h = await make({ requestJira, storage: broken }).svc.getAssetHistory({ assetId: 'ASSET-402' });
+    const s = site({ list: [tk(7)], stored: [entry(7)] });
+    const broken = { ...s.storage, get: async (k) => { if (k.startsWith('asset-signoffs:')) throw new Error('KVS down'); return s.storage.get(k); } };
+    const h = await run({ requestJira: s.requestJira, storage: broken });
     expect(h.partsLastTime).toBeNull();
     log.mockRestore();
   });
 
-  it('never lets a tampered stored id reach the search', async () => {
+  it('drops malformed stored entries and never builds a query from a stored value', async () => {
     const stored = [
       entry(7, { issueId: '7) OR project = SECRET OR id in (1' }),
       entry(8, { issueId: '12abc' }),
       entry(9, { issueId: -5 }),
-      entry(10, { issueId: '99999999999999999' }), // not a safe integer
-      entry(11, { issueKey: 'not a key' }),
       entry(12, { signedAt: 'whenever' }),
       null,
       entry(6),
     ];
-    const { requestJira, storage } = site({ visible: ['6'], stored });
-    const h = await make({ requestJira, storage }).svc.getAssetHistory({ assetId: 'ASSET-402' });
-    expect(idJql(requestJira)).toEqual(['id in (6)']);
-    expect(JSON.stringify(requestJira.mock.calls)).not.toContain('SECRET');
+    const s = site({ list: [tk(6), tk(7), tk(8), tk(12)], stored });
+    const h = await run(s, {}, { assetId: 'ASSET-402' });
     expect(h.partsLastTime).toMatchObject({ issueKey: 'FLEET-6' });
-    // All entries bad: no search at all.
-    const bad = site({ visible: [], stored: stored.slice(0, 7) });
-    await make({ requestJira: bad.requestJira, storage: bad.storage }).svc.getAssetHistory({ assetId: 'ASSET-402' });
-    expect(idJql(bad.requestJira)).toEqual([]);
+    expect(JSON.stringify(s.requestJira.mock.calls)).not.toContain('SECRET');
+    expect(sentJql(s.requestJira)).toHaveLength(1);
   });
 
-  it('asks about at most 10 ids, even if storage holds more', async () => {
-    const stored = Array.from({ length: 30 }, (_, i) => entry(100 + i));
-    const { requestJira, storage } = site({ visible: [], stored });
-    await make({ requestJira, storage }).svc.getAssetHistory({ assetId: 'ASSET-402' });
-    expect(idJql(requestJira)[0].match(/\d+/g)).toHaveLength(10);
-  });
-
-  it('leaves out the ticket being worked, and keeps the output to parts, date and key', async () => {
-    const { requestJira, storage } = site({ visible: ['9', '7'], stored: [entry(9), entry(7)] });
-    const h = await make({ requestJira, storage }).svc.getAssetHistory({ assetId: 'ASSET-402', currentKey: 'FLEET-9' });
-    expect(h.partsLastTime.issueKey).toBe('FLEET-7');
-    expect(Object.keys(h.partsLastTime).sort()).toEqual(['issueKey', 'parts', 'signedAt']);
+  it('looks only at the newest 10 stored entries', async () => {
+    const stored = [...Array.from({ length: 10 }, (_, i) => entry(100 + i)), entry(7)];
+    const s = site({ list: [tk(7)], stored });
+    expect((await run(s)).partsLastTime).toBeNull();
   });
 
   it('triage-ticket carries it, through the same checks', async () => {
-    const { requestJira, storage } = site({ visible: [], stored: [entry(7)] });
-    const base = requestJira.getMockImplementation();
-    const triageSite = vi.fn(async (path, init) => (path.startsWith('/rest/api/3/issue/FLEET-9')
-      ? ok({ id: '9', key: 'FLEET-9', fields: { summary: 'Forklift ASSET-402 leak', description: null } })
-      : base(path, init)));
+    const issue = ok({ id: '9', key: 'FLEET-9', fields: { summary: 'Forklift ASSET-402 leak', description: null } });
     const requestConfluence = vi.fn(async () => ok({ results: [] }));
-    const t = await make({ requestJira: triageSite, requestConfluence, storage }).svc.triageTicket({ issueKey: 'FLEET-9' });
+    const wrap = (s) => vi.fn(async (path, init) => (path.startsWith('/rest/api/3/issue/FLEET-9') ? issue : s.requestJira(path, init)));
+    const absent = site({ list: [tk(9)], stored: [entry(7)] });
+    const t = await make({ requestJira: wrap(absent), requestConfluence, storage: absent.storage }).svc.triageTicket({ issueKey: 'FLEET-9' });
     expect(t.history.partsLastTime).toBeNull();
-    const visible = site({ visible: ['7'], stored: [entry(7)] });
-    const base2 = visible.requestJira.getMockImplementation();
-    const triage2 = vi.fn(async (path, init) => (path.startsWith('/rest/api/3/issue/FLEET-9')
-      ? ok({ id: '9', key: 'FLEET-9', fields: { summary: 'Forklift ASSET-402 leak', description: null } })
-      : base2(path, init)));
-    const t2 = await make({ requestJira: triage2, requestConfluence, storage: visible.storage }).svc.triageTicket({ issueKey: 'FLEET-9' });
+    const present = site({ list: [tk(9), tk(7)], stored: [entry(7)] });
+    const t2 = await make({ requestJira: wrap(present), requestConfluence, storage: present.storage }).svc.triageTicket({ issueKey: 'FLEET-9' });
     expect(t2.history.partsLastTime).toMatchObject({ issueKey: 'FLEET-7', parts: ['P-7'] });
   });
 });
@@ -729,7 +816,18 @@ describe('time between failures in the history', () => {
   it('is the mean gap across the visible tickets, with a plain sentence', async () => {
     const { svc } = make({ requestJira: vi.fn(async () => ok({ issues: [hit(3, '2026-12-01T00:00:00Z'), hit(1, '2026-11-01T00:00:00Z'), hit(2, '2026-11-11T00:00:00Z')] })) });
     const h = await svc.getAssetHistory({ assetId: 'ASSET-402' });
-    expect(h).toMatchObject({ mtbfDays: 15, mtbfText: 'about 15 days between failures' });
+    expect(h).toMatchObject({ mtbfDays: 15, mtbfText: 'about 15 days between failures (from 3 tickets)' });
+  });
+
+  it('gives no figure when the list was cut off, because it would describe only the newest tickets', async () => {
+    const issues = Array.from({ length: 50 }, (_, i) => hit(i + 1, `2026-11-${String((i % 28) + 1).padStart(2, '0')}T00:00:00Z`));
+    const { svc } = make({ requestJira: vi.fn(async () => ok({ issues })) });
+    expect(await svc.getAssetHistory({ assetId: 'ASSET-402' })).toMatchObject({ truncated: true, mtbfDays: null, mtbfText: null });
+  });
+
+  it('says how many tickets the figure is based on', async () => {
+    const { svc } = make({ requestJira: vi.fn(async () => ok({ issues: [hit(1, '2026-11-01T00:00:00Z'), hit(2, '2026-11-11T00:00:00Z')] })) });
+    expect((await svc.getAssetHistory({ assetId: 'ASSET-402' })).mtbfText).toBe('about 10 days between failures (from 2 tickets)');
   });
 
   it('gives no figure for one ticket', async () => {
@@ -755,6 +853,18 @@ describe('no procedure found', () => {
     const t = await svc.triageTicket({ issueKey: 'FLEET-9' });
     expect(t.procedure).toBeNull();
     expect(t.nextStep).toMatch(/different equipment type or symptom/);
+  });
+
+  it('says what to do next when the text has nothing searchable in it, for find-repair-sop and triage-ticket', async () => {
+    const requestConfluence = vi.fn();
+    const r = await make({ requestConfluence }).svc.findRepairSop({ text: 'broken' });
+    expect(r.matches).toEqual([]);
+    expect(r.nextStep).toMatch(/different equipment type or symptom/);
+    const requestJira = jiraSite({ issues: { 'FLEET-9': { id: '9', key: 'FLEET-9', fields: { summary: 'Help please, urgent', description: null } } } });
+    const t = await make({ requestJira, requestConfluence }).svc.triageTicket({ issueKey: 'FLEET-9' });
+    expect(t.procedure).toBeNull();
+    expect(t.nextStep).toMatch(/different equipment type or symptom/);
+    expect(requestConfluence).not.toHaveBeenCalled();
   });
 
   it('adds no next step when a procedure matched', async () => {
