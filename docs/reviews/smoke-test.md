@@ -314,6 +314,8 @@ Steps: `npm view @forge/cli version`; if newer than 16.1.0, `npm install --no-sa
 Expect: pass: keep it, redeploy and re-run S1. Fail ("app should NOT have additional property 'rovo'"): re-comment it, record the CLI version; nothing more can be done now.
 Result: [ ] pass [ ] fail  Notes:
 
+**If the demo pages fail in S15 (tickets created, pages failed).** A prepared fallback moves the page read, the page create and the space lookup to the current Confluence page API. It lives on the branch `contingency/demo-pages-v2` and adds three scopes (`read:page:confluence`, `write:page:confluence`, `read:space:confluence`). Record the status code of each failing page call first. Then: merge that branch into the branch being deployed, `npm run gate`, `npx --no-install forge deploy -e development`, then `npx --no-install forge install --upgrade -e development --product confluence --demo-site --confirm-scopes` (and the same for jira), open the settings page, accept the new access prompt, and run S15 again. With the fallback in, also record: whether a page with no labels comes back without a `labels` field; whether a lower-case space key is found; where the new pages sit in the space. If the current calls work, the fallback stays unmerged.
+
 ## 4. Stop rules
 
 Stop, fix, redeploy and re-run the stage from its first failed check:
