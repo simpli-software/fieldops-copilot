@@ -20,7 +20,7 @@ import {
   PROJECT_KEY_RE, rankSops, sopQuery, summariseHistory,
 } from './matcher.js';
 import { CONFIG_KEY, normaliseConfig } from './config.js';
-import { json, JSON_HEADERS } from './http.js';
+import { json, JSON_HEADERS, list } from './http.js';
 import { buildTriageNoteAdf, INTERNAL_COMMENT_PROPERTIES } from './signoff.js';
 
 export const CLAIM_PREFIX = 'autotriage:';
@@ -62,7 +62,7 @@ export function createAutoTriage({ requestJira, requestConfluence, route, storag
       await requestConfluence(route`/wiki/rest/api/content/search?cql=${cql}&limit=${SOP_CANDIDATES}&expand=body.storage,metadata.labels`),
       'Confluence search',
     );
-    const pages = (data.results ?? [])
+    const pages = list(data, 'results', 'Confluence search')
       .filter((p) => ID_RE.test(String(p.id)))
       .map((p) => ({
         id: String(p.id),
@@ -87,7 +87,7 @@ export function createAutoTriage({ requestJira, requestConfluence, route, storag
       }),
       'Jira search',
     );
-    const returned = data.issues ?? [];
+    const returned = list(data, 'issues', 'Jira search');
     // Fail closed, but say so: a site whose search omits `security` would otherwise never count history.
     if (returned.some((i) => i?.fields?.security === undefined)) {
       console.error('Old Hand auto-triage: a search result had no security field, so earlier tickets were not counted');

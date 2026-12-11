@@ -1,5 +1,5 @@
 // One-click demo data: bounded, idempotent, admin only, and every call made as the user.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAdminApi } from '../src/lib/admin.js';
 import { sops, tickets } from '../src/lib/demo-data.js';
 import { adfToText } from '../src/lib/matcher.js';
@@ -34,7 +34,7 @@ function site({ admin = true, types = [{ id: '10001', name: 'Task', subtask: fal
       if (jiraSearch) return res(jiraSearch(m[1]));
       if (lag) return res({ issues: [] });
       const proj = /project = "([^"]*)"/.exec(body.jql)[1];
-      return res({ issues: issues.filter((i) => i.summary === m[1] && i.project === proj).map((i) => ({ key: i.key, fields: fieldsOf(i) })) });
+      return res({ issues: issues.filter((i) => i.summary === m[1] && i.project === proj).map((i) => ({ id: i.key.replace(/\D/g, ''), key: i.key, fields: fieldsOf(i) })) });
     }
     if (kind === 'iget') {
       const key = decodeURIComponent(/issue\/([^/?]+)/.exec(path)[1]);
@@ -543,5 +543,44 @@ describe('seedDemo settings resolver', () => {
     const admin = (await import('../src/resolvers/admin.js')).handler;
     expect(await admin({ call: { functionKey: 'seedDemo', payload: GOOD }, context: {} }, {})).toEqual({ error: 'Enter the Jira project key.' });
     vi.doUnmock('../src/lib/forge.js');
+  });
+});
+
+describe('seedDemo: a malformed search reply is never read as "not there yet"', () => {
+  beforeEach(() => vi.spyOn(console, 'error').mockImplementation(() => {}));
+  afterEach(() => vi.restoreAllMocks());
+  const WRITES = ['create', 'comment', 'pcreate', 'label'];
+  const jiraShapes = [
+    ['no issues', {}],
+    ['issues null', { issues: null }],
+    ['issues an object', { issues: {} }],
+    ['issues a string', { issues: 'x' }],
+    ['an issue without fields', { issues: [{ id: '1', key: 'FLEET-1' }] }],
+    ['an issue without an id', { issues: [{ key: 'FLEET-1', fields: { summary: 'x' } }] }],
+    ['an issue with a bad key', { issues: [{ id: '1', key: 'nope', fields: { summary: 'x' } }] }],
+  ];
+  const pageShapes = [['no results', {}], ['results null', { results: null }], ['results an object', { results: {} }], ['results a string', { results: 'x' }]];
+
+  it.each(jiraShapes)('ticket search with %s: those tickets fail and nothing is created', async (_n, reply) => {
+    const s = site({ jiraSearch: () => reply });
+    const r = await s.api.seedDemo(GOOD);
+    expect(r.items.filter((i) => i.kind === 'ticket').every((i) => i.status === 'failed')).toBe(true);
+    expect(s.sent.filter((c) => c.kind === 'create' || c.kind === 'comment')).toEqual([]);
+    expect(s.issues).toEqual([]);
+  });
+
+  it.each(pageShapes)('page search with %s: those pages fail and nothing is created', async (_n, reply) => {
+    const s = site({ pageSearch: () => reply });
+    const r = await s.api.seedDemo(GOOD);
+    expect(r.items.filter((i) => i.kind === 'page').every((i) => i.status === 'failed')).toBe(true);
+    expect(s.sent.filter((c) => c.kind === 'pcreate' || c.kind === 'label')).toEqual([]);
+    expect(s.pages).toEqual([]);
+  });
+
+  it('real empty replies still create the demo data', async () => {
+    const s = site({ jiraSearch: () => ({ issues: [] }), pageSearch: () => ({ results: [] }) });
+    const r = await s.api.seedDemo(GOOD);
+    expect(r.items.every((i) => i.status === 'created')).toBe(true);
+    expect(s.sent.some((c) => WRITES.includes(c.kind))).toBe(true);
   });
 });

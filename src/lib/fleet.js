@@ -4,7 +4,7 @@
 // ticket's key and date, and the time-between-failures text. Never ticket text.
 import { adfToText, describeMtbf, extractAssetIds, meanDaysBetween, PROJECT_KEY_RE } from './matcher.js';
 import { loadConfig } from './config.js';
-import { json, JSON_HEADERS } from './http.js';
+import { issueList, json, JSON_HEADERS } from './http.js';
 import { InputError } from './service.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -69,11 +69,11 @@ export function createFleetApi({ requestJira, route, storage, now = () => Date.n
     if (typeof projectKey !== 'string' || !PROJECT_KEY_RE.test(projectKey)) throw new InputError(NO_PROJECT);
     const jql = `project = "${projectKey}" ORDER BY created DESC`;
     const first = await search(jql);
-    let raw = first.issues ?? [];
+    let raw = issueList(first, 'Jira search');
     let truncated = false;
     if (first.nextPageToken) {
       const second = await search(jql, first.nextPageToken);
-      raw = raw.concat(second.issues ?? []);
+      raw = raw.concat(issueList(second, 'Jira search'));
       truncated = Boolean(second.nextPageToken);
     }
     if (raw.length > MAX_TICKETS) truncated = true;

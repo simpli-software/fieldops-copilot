@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createService, InputError } from '../src/lib/service.js';
 import { buildSignoffAdf } from '../src/lib/signoff.js';
+import { safely } from '../src/lib/errors.js';
 
 // Stand-in for @forge/api's route tag: encodes interpolated values like the real one.
 const route = (strings, ...vals) => strings.reduce((acc, s, i) => acc + s + (i < vals.length ? encodeURIComponent(vals[i]) : ''), '');
@@ -1098,5 +1099,53 @@ describe('getShiftHandover', () => {
       expect(JSON.stringify(log.mock.calls)).not.toMatch(/secret storage detail/);
       log.mockRestore();
     });
+  });
+});
+
+describe('a malformed search reply is a failed read, never an empty result', () => {
+  const jiraBad = [
+    ['no issues', {}],
+    ['issues null', { issues: null }],
+    ['issues an object', { issues: {} }],
+    ['issues a string', { issues: 'x' }],
+    ['an issue without fields', { issues: [{ id: '7', key: 'FLEET-7' }] }],
+    ['an issue without an id', { issues: [{ key: 'FLEET-7', fields: { summary: 's', created: '2026-12-01T00:00:00Z' } }] }],
+    ['an issue with a bad key', { issues: [{ id: '7', key: 'x/y', fields: { summary: 's' } }] }],
+    ['one good and one keyless issue', { issues: [searchHits[0], { id: '8', fields: { summary: 's' } }] }],
+  ];
+  const confBad = [['no results', {}], ['results null', { results: null }], ['results an object', { results: {} }], ['results a string', { results: 'x' }]];
+
+  it.each(jiraBad)('getAssetHistory with %s rejects as a 502 and the user sees the failed-read error', async (_n, reply) => {
+    const { svc, requestJira } = make();
+    requestJira.mockResolvedValue(ok(reply));
+    await expect(svc.getAssetHistory({ assetId: 'ASSET-402' })).rejects.toMatchObject({ status: 502, message: 'Jira search failed with HTTP 502' });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await safely(() => svc.getAssetHistory({ assetId: 'ASSET-402' }))).toEqual({ error: 'Something went wrong talking to Jira or Confluence. Try again.' });
+    vi.restoreAllMocks();
+  });
+
+  it('getAssetHistory as the app rejects a malformed reply before any permission check', async () => {
+    const requestJira = vi.fn(async () => ok({ issues: {} }));
+    const { svc } = make({ requestJira, actor: { accountId: CALLER } });
+    await expect(svc.getAssetHistory({ assetId: 'ASSET-402' })).rejects.toMatchObject({ status: 502 });
+    expect(requestJira).toHaveBeenCalledTimes(1);
+  });
+
+  it('getAssetHistory still gives the normal empty history for a real empty list', async () => {
+    const { svc, requestJira } = make();
+    requestJira.mockResolvedValue(ok({ issues: [] }));
+    expect(await svc.getAssetHistory({ assetId: 'ASSET-402' })).toMatchObject({ totalTickets: 0, failuresInWindow: 0, repeatFailure: false });
+  });
+
+  it.each(confBad)('findRepairSop with %s rejects as a 502', async (_n, reply) => {
+    const { svc, requestConfluence } = make();
+    requestConfluence.mockResolvedValue(ok(reply));
+    await expect(svc.findRepairSop({ assetType: 'forklift', symptom: 'leak' })).rejects.toMatchObject({ status: 502, message: 'Confluence search failed with HTTP 502' });
+  });
+
+  it('findRepairSop still gives the normal "no procedure" result for a real empty list', async () => {
+    const { svc, requestConfluence } = make();
+    requestConfluence.mockResolvedValue(ok({ results: [] }));
+    expect(await svc.findRepairSop({ assetType: 'forklift', symptom: 'leak' })).toMatchObject({ matches: [] });
   });
 });

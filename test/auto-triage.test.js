@@ -36,7 +36,7 @@ const PAGE = {
 };
 
 // A fake site.
-function setup({ config, issue = ISSUE, search = [], pages = [], hooks = {} } = {}) {
+function setup({ config, issue = ISSUE, search = [], pages = [], hooks = {}, searchReply, pagesReply } = {}) {
   const store = new Map(config === undefined ? [] : [[CONFIG_KEY, config]]);
   const claims = new Set();
   const comments = [];
@@ -45,7 +45,7 @@ function setup({ config, issue = ISSUE, search = [], pages = [], hooks = {} } = 
   const requestJira = vi.fn(async (path, init) => {
     jiraCalls.push(path);
     if (hooks.jira) hooks.jira(path);
-    if (path.startsWith('/rest/api/3/search/jql')) return ok({ issues: search });
+    if (path.startsWith('/rest/api/3/search/jql')) return ok(searchReply ?? { issues: search });
     if (/\/comment$/.test(path)) {
       comments.push(JSON.parse(init.body));
       return ok({ id: '9001' }, 201);
@@ -55,7 +55,7 @@ function setup({ config, issue = ISSUE, search = [], pages = [], hooks = {} } = 
   });
   const requestConfluence = vi.fn(async (path) => {
     confCalls.push(path);
-    if (path.startsWith('/wiki/rest/api/content/search')) return ok({ results: pages, _links: { base: 'https://example.atlassian.net/wiki' } });
+    if (path.startsWith('/wiki/rest/api/content/search')) return ok(pagesReply ?? { results: pages, _links: { base: 'https://example.atlassian.net/wiki' } });
     return fail(404);
   });
   const storage = { get: vi.fn(async (k) => (hooks.storageGet ? hooks.storageGet(k) : store.get(k))) };
@@ -531,5 +531,40 @@ describe('parts used last time stays out of the automatic note', () => {
     expect(bodyText(s.comments[0])).not.toContain('SECRET-PART-7');
     expect(bodyText(s.comments[0])).not.toMatch(/parts used|Private title/i);
     expect(s.storage.get.mock.calls.map(([k]) => k).filter((k) => String(k).startsWith('asset-signoffs'))).toEqual([]);
+  });
+});
+
+describe('a malformed search reply is a failed read, never "nothing found"', () => {
+  it.each([
+    ['no issues', {}],
+    ['issues null', { issues: null }],
+    ['issues an object', { issues: {} }],
+    ['issues a string', { issues: 'x' }],
+  ])('history search with %s: logged, no note', async (_n, searchReply) => {
+    const s = setup({ searchReply, pages: [PAGE] });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await s.run(EVENT)).toEqual({ posted: false, reason: 'error' });
+    expect(s.comments).toEqual([]);
+    expect(errorLogs()).toContain('Old Hand auto-triage stopped: HTTP 502');
+  });
+
+  it.each([
+    ['no results', {}],
+    ['results null', { results: null }],
+    ['results an object', { results: {} }],
+    ['results a string', { results: 'x' }],
+  ])('procedure search with %s: logged, no note when nothing else to say', async (_n, pagesReply) => {
+    const s = setup({ search: [], pagesReply });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await s.run(EVENT)).toEqual({ posted: false, reason: 'nothing-to-say' });
+    expect(s.comments).toEqual([]);
+    expect(errorLogs()).toContain('Old Hand auto-triage stopped: HTTP 502');
+  });
+
+  it('a real empty reply is still the normal "nothing to say"', async () => {
+    const s = setup({ searchReply: { issues: [] }, pagesReply: { results: [] } });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await s.run(EVENT)).toEqual({ posted: false, reason: 'nothing-to-say' });
+    expect(errorLogs()).toBe('');
   });
 });

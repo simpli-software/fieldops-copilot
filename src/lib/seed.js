@@ -13,6 +13,7 @@ import { adf, DEMO_LABEL, sops, tickets } from './demo-data.js';
 import { SPACE_RE } from './config.js';
 import { isConsentError } from './errors.js';
 import { adfToText, isValidIssueKey } from './matcher.js';
+import { issueList, list } from './http.js';
 import { InputError } from './service.js';
 
 const PROJECT_KEY_RE = /^[A-Z][A-Z0-9_]{1,254}$/;
@@ -119,7 +120,7 @@ export function createSeeder({ requestJira, requestConfluence, route, storage })
         }),
         'Jira search',
       );
-      existing = (found?.issues ?? []).find((i) => i.fields?.summary === t.summary) ?? null;
+      existing = issueList(found, 'Jira search').find((i) => i.fields?.summary === t.summary) ?? null;
       if (existing && !isValidIssueKey(existing.key)) throw new StatusError('Jira search', 502);
     }
     let key = existing?.key;
@@ -187,7 +188,7 @@ export function createSeeder({ requestJira, requestConfluence, route, storage })
         await requestConfluence(route`/wiki/rest/api/content/search?cql=${cql}&limit=1&expand=metadata.labels`),
         'Confluence search',
       );
-      existing = found?.results?.[0] ?? null;
+      existing = list(found, 'results', 'Confluence search')[0] ?? null;
       if (existing && !PAGE_ID_RE.test(String(existing.id))) throw new StatusError('Confluence search', 502);
       // A page with this title that the app did not create: no label call, no create.
       if (existing && !(existing.metadata?.labels?.results ?? []).some((l) => l.name === DEMO_LABEL)) {

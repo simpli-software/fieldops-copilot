@@ -255,3 +255,31 @@ describe('manifest wiring', () => {
     expect(getFleet).not.toHaveBeenCalled();
   });
 });
+
+describe('a malformed search reply is a failed read, never "no assets found"', () => {
+  const bad = [
+    ['no issues', {}],
+    ['issues null', { issues: null }],
+    ['issues an object', { issues: {} }],
+    ['issues a string', { issues: 'x' }],
+    ['an issue without fields', { issues: [{ id: '1', key: 'F-1' }] }],
+    ['an issue without an id', { issues: [{ key: 'F-1', fields: { summary: 's', created: ago(1) } }] }],
+    ['an issue with a bad key', { issues: [{ id: '1', key: 'nope', fields: { summary: 's' } }] }],
+    ['one good and one keyless issue', { issues: [issue('F-1', 'UNIT-1 a', 1), { id: '2', fields: { summary: 's' } }] }],
+  ];
+
+  it.each(bad)('first page with %s rejects as a 502', async (_n, reply) => {
+    const { api } = make([reply]);
+    await expect(api.getFleet({ projectKey: 'FLEET' })).rejects.toMatchObject({ status: 502, message: 'Jira search failed with HTTP 502' });
+  });
+
+  it.each(bad)('second page with %s rejects as a 502', async (_n, reply) => {
+    const { api } = make([{ issues: pageOf(100), nextPageToken: 'p2' }, reply]);
+    await expect(api.getFleet({ projectKey: 'FLEET' })).rejects.toMatchObject({ status: 502 });
+  });
+
+  it('a real empty list is still the normal empty result', async () => {
+    const { api } = make([{ issues: [] }]);
+    expect(await api.getFleet({ projectKey: 'FLEET' })).toMatchObject({ ticketsScanned: 0, assets: [], truncated: false });
+  });
+});

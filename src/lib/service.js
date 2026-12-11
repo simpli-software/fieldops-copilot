@@ -15,7 +15,7 @@ import {
 } from './matcher.js';
 import { loadConfig } from './config.js';
 import { buildHandover, normaliseIssue, normaliseSinceHours, NO_PROJECT, signoffTargets } from './handover.js';
-import { HttpError, json, JSON_HEADERS, list } from './http.js';
+import { HttpError, issueList, json, JSON_HEADERS, list } from './http.js';
 import { buildSignoffAdf, buildSignoffRecord, INTERNAL_COMMENT_PROPERTIES } from './signoff.js';
 
 const MAX_SIGNOFFS_KEPT = 20;
@@ -138,7 +138,8 @@ export function createService({ requestJira, requestConfluence, route, storage, 
       }),
       'Jira search',
     );
-    let raw = data.issues ?? [];
+    const found = issueList(data, 'Jira search');
+    let raw = found;
     if (actor) {
       const allowed = await allowedIssueIds(['BROWSE_PROJECTS'], raw.map((i) => i.id));
       raw = raw.filter((i) => allowed.has(String(i.id)));
@@ -155,7 +156,7 @@ export function createService({ requestJira, requestConfluence, route, storage, 
         .filter((c) => !c.visibility)
         .map((c) => ({ author: c.author?.displayName ?? 'Unknown', created: c.created, body: adfToText(c.body) })),
     }));
-    const truncated = Boolean(data.nextPageToken) || (data.issues ?? []).length >= SEARCH_MAX;
+    const truncated = Boolean(data.nextPageToken) || found.length >= SEARCH_MAX;
     const { repeatWindowDays, repeatThreshold } = await getConfig();
     // Same visible list as everything above: tickets the caller cannot see never count here either.
     // No figure from a truncated list: it would describe only the newest tickets.
@@ -214,7 +215,7 @@ export function createService({ requestJira, requestConfluence, route, storage, 
       'Confluence search',
     );
     const base = data._links?.base ?? '';
-    const pages = (data.results ?? [])
+    const pages = list(data, 'results', 'Confluence search')
       .filter((p) => ID_RE.test(String(p.id)))
       .map((p) => ({
         id: String(p.id),
