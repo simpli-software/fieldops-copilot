@@ -44,9 +44,8 @@ Everyone who can see the ticket can read the note, so it only says what they cou
 
 - The repeat-failure count looks at the same Jira project as the new ticket only, and skips any ticket that has a security level.
 - The note gives the count and a few issue keys. It never quotes the summary, description, comments or technician notes of other tickets.
-- A procedure is named and linked only if its Confluence page, and the pages above it, have no read restrictions. Otherwise the note says a matching procedure exists in Confluence and names nothing. If that check fails, the page counts as restricted.
-
-Space-level permissions cannot be checked this way. If some Jira users cannot see your procedure space, set the procedure space key to a space everyone can read, or turn the note off.
+- The note never names or links a Confluence page. When a procedure matches it says only that a matching repair procedure is available in the FieldOps Copilot panel on the ticket. The panel runs as the person viewing it, so it shows the procedure only to people who can open it.
+- The note lists the keys and count of earlier tickets in the same project. On sites where people can see only their own tickets by means other than security levels, turn the note off.
 
 ## Requirements
 
