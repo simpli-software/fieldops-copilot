@@ -20,7 +20,7 @@ The panel (`jira:issuePanel`, key `fieldops-panel`) appears on Jira and JSM issu
 
 The panel has three cards.
 
-1. **Asset history.** Shows the last 3 past tickets for the asset, the last technician note, "about N days between failures" (needs two tickets) and "Parts used last time" with the date and the source ticket key. If the asset has the set number of tickets (2 by default, counting the current one) inside the repeat window (90 days by default), a repeat-failure alert shows.
+1. **Asset history.** Shows the last 3 past tickets for the asset, the last technician note, "about N days between failures (from T tickets)" (needs two tickets, and no figure when the history is cut off at 50) and "Parts requested on KEY" with the date. If the asset has the set number of tickets (2 by default, counting the current one) inside the repeat window (90 days by default), a repeat-failure alert shows.
 2. **Repair SOP.** Shows the matching Confluence SOP. Safety items come first. Steps are checkboxes. Ticks are saved per issue in Forge storage. When nothing matches, a "Search procedures" box takes an equipment type and a symptom and runs the same search; the app never guesses a procedure.
 3. **Sign-off.** Tick the parts from the SOP, add other parts, and type the technician's name. One button posts a structured compliance comment on the ticket. On Jira Service Management it is an internal note, so customers do not see it. The comment has the technician's name, the UTC time, an @mention of the user who submitted it, the asset, the procedure, the completed steps and the parts needed. After the comment, the issue gets the label `fieldops-signed-off` and, if parts were requested, `parts-needed`. Labels are added with the same rights as the person signing off: if they may comment but not edit the issue, the sign-off still stands and the panel says the labels were not added.
 
@@ -30,7 +30,7 @@ A parts desk can watch the queue with this JQL:
 labels = parts-needed
 ```
 
-**Parts used last time** comes from a copy of the last 10 sign-offs per asset. It shows another ticket's parts, so it appears only if you can see that ticket (checked with Jira on every view), and it shows the parts, the date and the ticket key, nothing else. The automatic triage note never includes it.
+**Parts requested on KEY** comes from a copy of the last 10 sign-offs per asset. A sign-off is copied to its asset only when the ticket itself names that asset in its summary or description. If you type a different asset id in the panel, the sign-off, comment, labels and per-issue record all go ahead as usual, but no per-asset copy is kept and the panel says so. The line shows another ticket's parts, so it appears only if that ticket is in the asset's history list as you see it (checked on every view); if the list is empty, fails or is cut off before that ticket, nothing shows. It shows the parts, the date and the ticket key as it is now, and never the ticket you are looking at. The ticket can be later than the one on screen, so it is worded "requested on", not "last time". The automatic triage note never includes it. Two sign-offs for the same asset at the very same moment can lose one entry from the copy (best effort, no lock); a sign-off is never failed or repeated because of it.
 
 ### Rovo agent
 
@@ -305,7 +305,7 @@ What is stored, per issue, in Forge storage:
 
 - the checklist ticks, keyed by issue ID, SOP page ID and a hash of the step text (so an edited page never moves a tick to a different step),
 - an audit copy of the last 20 sign-offs (technician name, submitting user's account ID, steps, parts, time),
-- a copy of the last 10 sign-offs per asset (issue ID and key, time, parts, procedure title), used for "Parts used last time".
+- a copy of the last 10 sign-offs per asset, only for assets the ticket names (issue ID and key, time, parts; no procedure title), used for "Parts requested on KEY".
 - a small record of the demo data the button created (Jira issue keys and Confluence page IDs only, one entry per demo item), so a second click finds them even while search lags.
 
 The app has no external egress. It calls Jira, Confluence and Forge storage only.
