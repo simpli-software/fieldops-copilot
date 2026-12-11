@@ -1,8 +1,10 @@
 // Settings screen back end. Any frontend of the app can call any function on a resolver it is
 // wired to, so every function here first proves the caller is a Jira administrator, as that
 // user, and refuses otherwise. A refusal never reaches storage. Any failure of the check is a
-// refusal too (fail closed).
+// refusal too (fail closed), except Forge's consent error, which is rethrown unchanged so the
+// user gets the "Allow access" prompt; it never reaches storage either.
 import { loadConfig, saveConfig } from './config.js';
+import { isConsentError } from './errors.js';
 import { InputError } from './service.js';
 
 const NOT_ADMIN = 'Only Jira administrators can view or change FieldOps Copilot settings.';
@@ -18,6 +20,7 @@ export function createAdminApi({ requestJira, requestConfluence, route, storage 
       const res = await requestJira(route`/rest/api/3/mypermissions?permissions=ADMINISTER`);
       if (res.ok) granted = (await res.json())?.permissions?.ADMINISTER?.havePermission === true;
     } catch (err) {
+      if (isConsentError(err)) throw err; // the platform shows the "Allow access" prompt
       console.error(`FieldOps admin check failed: ${err?.name ?? 'Error'}`);
       throw new InputError(CHECK_FAILED);
     }
@@ -29,7 +32,8 @@ export function createAdminApi({ requestJira, requestConfluence, route, storage 
     try {
       const res = await requestConfluence(route`/wiki/rest/api/content/search?cql=${'type = page'}&limit=1`);
       return res.ok;
-    } catch {
+    } catch (err) {
+      if (isConsentError(err)) throw err;
       return false;
     }
   }

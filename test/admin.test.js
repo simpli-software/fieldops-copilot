@@ -41,6 +41,7 @@ describe('admin check', () => {
     'a thrown error': async () => { throw new Error('network'); },
     'an unreadable body': async () => ({ ok: true, status: 200, json: async () => { throw new Error('bad json'); } }),
     'a null body': async () => ok(null),
+    'a non-200 status whose body says havePermission true': async () => ({ ok: false, status: 403, json: async () => ({ permissions: { ADMINISTER: { havePermission: true } } }) }),
   };
   for (const [name, jira] of Object.entries(refusals)) {
     it(`refuses saveSettings and getSettings for ${name}, and never touches storage`, async () => {
@@ -112,6 +113,41 @@ describe('resolvers', () => {
     expect(adminApi.saveSettings).toHaveBeenCalledWith(GOOD);
     // and the admin resolver does not answer panel functions
     await expect(Promise.resolve().then(() => admin({ call: { functionKey: 'signOff', payload: {} }, context: {} }, {}))).rejects.toThrow();
+    vi.doUnmock('../src/lib/forge.js');
+  });
+});
+
+describe('consent errors', () => {
+  const consent = () => Object.assign(new Error('Authentication Required'), { name: 'NEEDS_AUTHENTICATION_ERR' });
+
+  it('are rethrown unchanged by every admin function, with storage and Confluence untouched', async () => {
+    const err = consent();
+    const { api, storage, requestConfluence } = make({ jira: async () => { throw err; } });
+    await expect(api.getSettings()).rejects.toBe(err);
+    await expect(api.saveSettings(GOOD)).rejects.toBe(err);
+    expect(touched(storage)).toBe(false);
+    expect(requestConfluence).not.toHaveBeenCalled();
+  });
+
+  it('are rethrown when only the Confluence check needs consent', async () => {
+    const err = consent();
+    const { api } = make({ confluence: async () => { throw err; } });
+    await expect(api.getSettings()).rejects.toBe(err);
+  });
+
+  it('come out of the admin resolver functions as the same error, not a message', async () => {
+    const err = consent();
+    const adminApi = { getSettings: vi.fn(async () => { throw err; }), saveSettings: vi.fn(async () => { throw err; }) };
+    vi.resetModules();
+    vi.doMock('../src/lib/forge.js', () => ({ serviceAsUser: () => ({}), adminApiAsUser: () => adminApi }));
+    const admin = (await import('../src/resolvers/admin.js')).handler;
+    await expect(admin({ call: { functionKey: 'getSettings', payload: {} }, context: {} }, {})).rejects.toBe(err);
+    await expect(admin({ call: { functionKey: 'saveSettings', payload: { config: GOOD } }, context: {} }, {})).rejects.toBe(err);
+    // any other failure still gives the safe generic result
+    adminApi.getSettings.mockRejectedValue(new Error('boom'));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(admin({ call: { functionKey: 'getSettings', payload: {} }, context: {} }, {})).resolves.toEqual({ error: 'Something went wrong talking to Jira or Confluence. Try again.' });
+    log.mockRestore();
     vi.doUnmock('../src/lib/forge.js');
   });
 });
