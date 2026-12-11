@@ -5,10 +5,10 @@
 // record, or the page carries the oldhand-demo label); any other page with the same title is
 // left untouched. Search is eventually consistent, so every item is looked up first by the id in
 // a small record in app storage (a direct GET), then by search. The record holds ids and keys
-// only. Work is bounded. Worst case after the admin check: 23 Jira and Confluence calls
+// only. Work is bounded. Worst case after the admin check: 24 Jira and Confluence calls
 // (1 issue type lookup; per ticket a GET, a search, a create and, for 2 of the 4, a comment;
-// per page a GET, a search, a create and a label call), plus 2 storage reads and at most 12
-// storage writes. Two invocations at the very same instant can still both create (no lock).
+// per page a GET, a search, a create and a label call; one space lookup for the pages), plus 2
+// storage reads and at most 12 storage writes. Two invocations at the very same instant can still both create (no lock).
 import { adf, DEMO_LABEL, sops, tickets } from './demo-data.js';
 import { SPACE_RE } from './config.js';
 import { isConsentError } from './errors.js';
@@ -18,6 +18,7 @@ import { InputError } from './service.js';
 
 const PROJECT_KEY_RE = /^[A-Z][A-Z0-9_]{1,254}$/;
 const PAGE_ID_RE = /^\d{1,18}$/;
+const NO_SPACE = 'That Confluence space was not found, or you cannot create pages in it. No page was created.';
 const LEFT_ALONE = 'A page with this title already exists in this space and was not created by Old Hand. It was left unchanged. If this page came from an earlier demo load, add the label oldhand-demo to it and run again.';
 const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/json' };
 
@@ -32,6 +33,11 @@ class StatusError extends Error {
 const body = async (res, what) => {
   if (!res.ok) throw new StatusError(what, res.status);
   return res.status === 204 ? null : res.json();
+};
+
+const once = (fn) => {
+  let p;
+  return () => (p ??= fn());
 };
 
 const reasonOf = (err) => (Number.isInteger(err?.status) ? `HTTP ${err.status}` : 'request failed');
@@ -171,16 +177,29 @@ export function createSeeder({ requestJira, requestConfluence, route, storage })
     return { kind: 'ticket', ref: t.ref, title: t.summary, status, key, link: `/browse/${key}` };
   }
 
-  async function seedPage(s, { spaceKey, record, slot }) {
+  // The space key as typed, turned into the space id the page calls use. null when no such space.
+  async function lookupSpace(spaceKey) {
+    const found = await body(await requestConfluence(route`/wiki/api/v2/spaces?keys=${spaceKey}&limit=250`), 'Space lookup');
+    const space = list(found, 'results', 'Space lookup').find((x) => x?.key?.toLowerCase() === spaceKey.toLowerCase());
+    if (!space) return null;
+    if (typeof space.id !== 'string' || space.id === '') throw new StatusError('Space lookup', 502);
+    return space.id;
+  }
+
+  async function seedPage(s, { spaceKey, spaceId, record, slot }) {
     let existing = null;
     const stored = record.get(slot);
+    const space = await spaceId();
+    if (space === null) return { kind: 'page', ref: s.title, title: s.title, status: 'failed', reason: NO_SPACE };
     if (stored) {
-      const res = await requestConfluence(route`/wiki/rest/api/content/${stored}?expand=metadata.labels,space`);
+      const res = await requestConfluence(route`/wiki/api/v2/pages/${stored}?include-labels=true`);
       const page = res.status === 404 ? null : await body(res, 'Page lookup');
-      // Current, a page, in this space: anything else is not the app's page (never written to).
-      const ours = page && page.type === 'page' && page.space?.key?.toLowerCase() === spaceKey.toLowerCase() && page.status === 'current';
+      if (res.status !== 404 && !(page && typeof page.status === 'string' && typeof page.spaceId === 'string')) throw new StatusError('Page lookup', 502);
+      // Current, and in this space (this call only ever returns pages): anything else is not
+      // the app's page (never written to).
+      const ours = page && page.spaceId === space && page.status === 'current';
       if (!ours) await record.drop(slot);
-      else existing = { ...page, id: stored };
+      else existing = { ...page, id: stored, metadata: { labels: { results: list(page.labels, 'results', 'Page lookup') } } };
     }
     if (!existing) {
       const cql = `space = "${spaceKey}" AND type = page AND title = "${s.title.replace(/"/g, '')}"`;
@@ -205,14 +224,14 @@ export function createSeeder({ requestJira, requestConfluence, route, storage })
       have = (existing.metadata?.labels?.results ?? []).map((l) => l.name);
     } else {
       const page = await body(
-        await requestConfluence(route`/wiki/rest/api/content`, {
+        await requestConfluence(route`/wiki/api/v2/pages`, {
           method: 'POST',
           headers: JSON_HEADERS,
           body: JSON.stringify({
-            type: 'page',
+            spaceId: space,
+            status: 'current',
             title: s.title,
-            space: { key: spaceKey },
-            body: { storage: { value: s.body, representation: 'storage' } },
+            body: { representation: 'storage', value: s.body },
           }),
         }),
         'Page create',
@@ -267,11 +286,12 @@ export function createSeeder({ requestJira, requestConfluence, route, storage })
       return out;
     };
     const pageTrack = async () => {
+      const spaceId = once(() => lookupSpace(spaceKey));
       const record = ledger(storage, `oldhand-demo-seed:confluence:${spaceKey.replace('~', '_')}`, sops.map((_, i) => `page-${i}`), (v) => typeof v === 'string' && PAGE_ID_RE.test(v));
       await record.load();
       const out = [];
       for (const [i, s] of sops.entries()) {
-        out.push(await guarded({ kind: 'page', ref: s.title, title: s.title }, () => seedPage(s, { spaceKey, record, slot: `page-${i}` })));
+        out.push(await guarded({ kind: 'page', ref: s.title, title: s.title }, () => seedPage(s, { spaceKey, spaceId, record, slot: `page-${i}` })));
       }
       return out;
     };

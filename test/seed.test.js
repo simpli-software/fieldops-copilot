@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAdminApi } from '../src/lib/admin.js';
 import { sops, tickets } from '../src/lib/demo-data.js';
 import { adfToText } from '../src/lib/matcher.js';
+import { readFileSync } from 'node:fs';
 import { safely } from '../src/lib/errors.js';
 
 const route = (strings, ...vals) => strings.reduce((acc, s, i) => acc + s + (i < vals.length ? encodeURIComponent(vals[i]) : ''), '');
@@ -13,7 +14,7 @@ const consent = () => Object.assign(new Error('Authentication Required'), { name
 // A tiny fake site. `fail(kind)` returns true to make that call return HTTP 500. `lag` makes
 // both searches return nothing (eventual consistency); a GET by id is always exact.
 // `jiraSearch(summary)` / `pageSearch(title)` replace a search answer. `storageFail` breaks storage.
-function site({ admin = true, types = [{ id: '10001', name: 'Task', subtask: false }], fail = () => false, throwOn = () => false, lag = false, jiraSearch = null, pageSearch = null, storageFail = {} } = {}) {
+function site({ admin = true, types = [{ id: '10001', name: 'Task', subtask: false }], fail = () => false, throwOn = () => false, lag = false, jiraSearch = null, pageSearch = null, storageFail = {}, spaces = null, spaceReply = null, pageGetReply, pageCreateReply } = {}) {
   const issues = []; // { key, summary, labels, comments }
   const pages = []; // { id, title, labels }
   const calls = [];
@@ -52,15 +53,22 @@ function site({ admin = true, types = [{ id: '10001', name: 'Task', subtask: fal
     return res({});
   });
   const requestConfluence = vi.fn(async (path, init) => {
-    const kind = path.includes('/label') ? 'label' : path.includes('content/search') ? 'psearch' : /content\/\d+\?/.test(path) ? 'pget' : 'pcreate';
+    const kind = path.includes('/label') ? 'label' : path.includes('content/search') ? 'psearch' : path.includes('/wiki/api/v2/spaces') ? 'space' : /\/wiki\/api\/v2\/pages\/\d+/.test(path) ? 'pget' : 'pcreate';
     calls.push(['confluence', kind]);
     sent.push({ kind, path, body: init?.body ? JSON.parse(init.body) : null });
     if (throwOn(kind)) throw consent();
     if (fail(kind)) return res({}, 500);
+    if (kind === 'space') {
+      if (spaceReply) return res(spaceReply);
+      const key = decodeURIComponent(/keys=([^&]*)/.exec(path)[1]).toUpperCase();
+      return res({ results: spaces && !spaces.includes(key) ? [] : [{ id: `sp-${key}`, key, name: 'A space' }] });
+    }
     if (kind === 'pget') {
-      const id = /content\/(\d+)\?/.exec(path)[1];
+      const id = /pages\/(\d+)/.exec(path)[1];
       const page = pages.find((p) => p.id === id);
-      return page ? res({ id, type: page.type ?? 'page', status: page.status ?? 'current', space: page.noSpace ? undefined : { key: page.space ?? 'OPS' }, _links: { webui: `/spaces/OPS/pages/${id}/x` }, metadata: { labels: { results: page.labels.map((name) => ({ name })) } } }) : res({}, 404);
+      if (pageGetReply !== undefined && page) return res(pageGetReply);
+      // The v2 call only ever returns pages: a blog post's id is a 404.
+      return page && (page.type ?? 'page') === 'page' ? res({ id, title: page.title, status: page.status ?? 'current', spaceId: `sp-${page.space ?? 'OPS'}`, labels: { results: page.labels.map((name) => ({ id: '9', name, prefix: 'global' })) }, _links: { webui: `/spaces/OPS/pages/${id}/x` } }) : res({}, 404);
     }
     if (kind === 'psearch') {
       const t = /title%20%3D%20%22(.*?)%22/.exec(path)?.[1];
@@ -72,7 +80,8 @@ function site({ admin = true, types = [{ id: '10001', name: 'Task', subtask: fal
     }
     if (kind === 'pcreate') {
       const b = JSON.parse(init.body);
-      const page = { id: String(100 + pages.length), title: b.title, labels: [] };
+      if (pageCreateReply !== undefined) return res(pageCreateReply);
+      const page = { id: String(100 + pages.length), title: b.title, labels: [], space: b.spaceId.slice(3) };
       pages.push(page);
       return res({ id: page.id, _links: { webui: `/spaces/OPS/pages/${page.id}/x` } });
     }
@@ -120,16 +129,16 @@ describe('seedDemo', () => {
     expect(s.pages).toHaveLength(2);
   });
 
-  it('uses a fixed small number of calls, 24 at the worst (every stored id gone, everything recreated)', async () => {
+  it('uses a fixed small number of calls, 25 at the worst (every stored id gone, everything recreated)', async () => {
     const s = site();
     await s.api.seedDemo(GOOD);
-    expect(s.calls.length).toBe(18);
+    expect(s.calls.length).toBe(19);
     s.issues.length = 0;
     s.pages.length = 0;
     const before = s.calls.length;
     const r = await s.api.seedDemo(GOOD);
     expect(r.items.map((i) => i.status)).toEqual(Array(6).fill('created'));
-    expect(s.calls.length - before).toBe(24);
+    expect(s.calls.length - before).toBe(25);
   });
 
   it('reports a partial failure, and a second run finishes the job without duplicates', async () => {
@@ -375,7 +384,7 @@ describe('seedDemo record in app storage (search lag)', () => {
     const r = await s.api.seedDemo(lower);
     expect(s.pages).toHaveLength(2);
     expect(r.items.filter((i) => i.kind === 'page').map((i) => i.status)).toEqual(['skipped', 'skipped']);
-    expect(s.sent.filter((x) => x.kind === 'pcreate').every((x) => x.body.space.key === 'ops')).toBe(true);
+    expect(s.sent.filter((x) => x.kind === 'pcreate').every((x) => x.body.spaceId === 'sp-OPS')).toBe(true);
   });
 
   it('a stored ticket key that is now in another project is dropped and never written to', async () => {
@@ -392,7 +401,7 @@ describe('seedDemo record in app storage (search lag)', () => {
   });
 
   it.each([
-    ['not a page', { type: 'blogpost' }],
+    ['not a page (the page call answers 404)', { type: 'blogpost' }],
     ['in another space', { space: 'OTHER' }],
     ['not current', { status: 'trashed' }],
   ])('a stored page id that is %s is dropped and never written to', async (_name, change) => {
@@ -405,18 +414,6 @@ describe('seedDemo record in app storage (search lag)', () => {
     expect(s.pages[0].labels).toEqual([]);
     expect(r.items.filter((i) => i.kind === 'page')[0]).toMatchObject({ status: 'created' });
     expect(s.store.get(KEYS[1])['page-0']).toBe('102');
-  });
-
-  it('a stored page whose lookup returns no space never matches an admin key of "undefined"', async () => {
-    const s = site();
-    await s.api.seedDemo(GOOD);
-    Object.assign(s.pages[0], { noSpace: true, labels: [] });
-    s.sent.length = 0;
-    s.store.set('oldhand-demo-seed:confluence:undefined', { 'page-0': '100' });
-    await s.api.seedDemo({ ...GOOD, spaceKey: 'undefined' });
-    expect(s.sent.filter((c) => c.path.includes('/100') && c.kind !== 'pget')).toEqual([]);
-    expect(s.pages[0].labels).toEqual([]);
-    expect(s.store.get('oldhand-demo-seed:confluence:undefined')['page-0']).not.toBe('100');
   });
 
   it('a gone record that search can still find is completed from search, not created twice', async () => {
@@ -582,5 +579,122 @@ describe('seedDemo: a malformed search reply is never read as "not there yet"', 
     const r = await s.api.seedDemo(GOOD);
     expect(r.items.every((i) => i.status === 'created')).toBe(true);
     expect(s.sent.some((c) => WRITES.includes(c.kind))).toBe(true);
+  });
+});
+
+describe('seedDemo pages on the current Confluence page API', () => {
+  beforeEach(() => vi.spyOn(console, 'error').mockImplementation(() => {}));
+  afterEach(() => vi.restoreAllMocks());
+  const pageItems = (r) => r.items.filter((i) => i.kind === 'page');
+  const KEY = 'oldhand-demo-seed:confluence:OPS';
+  const pageWrites = (s) => s.sent.filter((c) => c.kind === 'pcreate' || c.kind === 'label');
+
+  it('calls only the space, page read and page create paths of the v2 reference, with the documented fields', async () => {
+    const s = site();
+    await s.api.seedDemo(GOOD);
+    await s.api.seedDemo(GOOD);
+    const space = s.sent.find((c) => c.kind === 'space');
+    expect(space.path).toBe('/wiki/api/v2/spaces?keys=OPS&limit=250');
+    const get = s.sent.find((c) => c.kind === 'pget');
+    expect(get.path).toBe('/wiki/api/v2/pages/100?include-labels=true');
+    const create = s.sent.find((c) => c.kind === 'pcreate');
+    expect(create.path).toBe('/wiki/api/v2/pages');
+    expect(create.body).toEqual({ spaceId: 'sp-OPS', status: 'current', title: sops[0].title, body: { representation: 'storage', value: sops[0].body } });
+    expect(s.requestConfluence.mock.calls.filter(([, init]) => init?.method === 'POST' && !init.body.includes('prefix')).every(([p]) => p === '/wiki/api/v2/pages')).toBe(true);
+  });
+
+  it('seed.js no longer contains the two removed content paths (the search, label and permission paths stay)', () => {
+    const src = readFileSync(new URL('../src/lib/seed.js', import.meta.url), 'utf8');
+    const rest = [...src.matchAll(/\/wiki\/rest\/api\/content[^\s`'"?]*/g)].map((m) => m[0]);
+    expect(rest.sort()).toEqual(['/wiki/rest/api/content/${id}/label', '/wiki/rest/api/content/search']);
+  });
+
+  it('a space key that does not exist gives the clear message, creates and reads no page, and the tickets still run', async () => {
+    const s = site({ spaces: ['OTHER'] });
+    const r = await s.api.seedDemo(GOOD);
+    expect(pageItems(r)).toHaveLength(2);
+    for (const i of pageItems(r)) expect(i).toMatchObject({ status: 'failed', reason: expect.stringContaining('space was not found') });
+    expect(s.calls.filter(([, k]) => ['pget', 'psearch', 'pcreate', 'label'].includes(k))).toEqual([]);
+    expect(s.calls.filter(([, k]) => k === 'space')).toHaveLength(1);
+    expect(r.items.filter((i) => i.kind === 'ticket').every((i) => i.status === 'created')).toBe(true);
+    expect(s.pages).toEqual([]);
+  });
+
+  it('a refused create fails only that page: the other is created and recorded', async () => {
+    let n = 0;
+    const s = site({ fail: (k) => k === 'pcreate' && ++n === 1 });
+    const r = await s.api.seedDemo(GOOD);
+    expect(pageItems(r).map((i) => i.status)).toEqual(['failed', 'created']);
+    expect(pageItems(r)[0].reason).toBe('HTTP 500');
+    expect(s.pages).toHaveLength(1);
+    expect(s.store.get(KEY)).toEqual({ 'page-1': '100' });
+  });
+
+  it('a stored page id in the right space and current is trusted: no create, no search', async () => {
+    const s = site();
+    await s.api.seedDemo(GOOD);
+    s.calls.length = 0;
+    const r = await s.api.seedDemo(GOOD);
+    expect(pageItems(r).map((i) => i.status)).toEqual(['skipped', 'skipped']);
+    expect(s.calls.filter(([, k]) => k === 'pcreate' || k === 'psearch')).toEqual([]);
+  });
+
+  it('the space lookup fails with HTTP 500: both pages fail and nothing is created', async () => {
+    const s = site({ fail: (k) => k === 'space' });
+    const r = await s.api.seedDemo(GOOD);
+    expect(pageItems(r).map((i) => [i.status, i.reason])).toEqual([['failed', 'HTTP 500'], ['failed', 'HTTP 500']]);
+    expect(s.pages).toEqual([]);
+    expect(s.calls.filter(([, k]) => k === 'psearch' || k === 'pcreate')).toEqual([]);
+  });
+
+  it('a consent error from the space lookup is rethrown unchanged', async () => {
+    const s = site({ throwOn: (k) => k === 'space' });
+    await expect(s.api.seedDemo(GOOD)).rejects.toMatchObject({ name: 'NEEDS_AUTHENTICATION_ERR' });
+  });
+
+  describe('a malformed 200 reply is a failed read, never "not there yet"', () => {
+    const spaceShapes = [
+      ['no results', {}], ['results null', { results: null }], ['results an object', { results: {} }], ['results a string', { results: 'x' }],
+      ['a space without an id', { results: [{ key: 'OPS' }] }], ['a numeric space id', { results: [{ id: 7, key: 'OPS' }] }],
+    ];
+    it.each(spaceShapes)('space lookup with %s: both pages fail, no search, no create', async (_n, reply) => {
+      const s = site({ spaceReply: reply });
+      const r = await s.api.seedDemo(GOOD);
+      expect(pageItems(r).map((i) => i.status)).toEqual(['failed', 'failed']);
+      expect(s.calls.filter(([, k]) => ['psearch', 'pcreate', 'label'].includes(k))).toEqual([]);
+      expect(s.pages).toEqual([]);
+    });
+
+    const getShapes = [
+      ['no status', { id: '100', spaceId: 'sp-OPS', labels: { results: [] } }],
+      ['no spaceId', { id: '100', status: 'current', labels: { results: [] } }],
+      ['a numeric spaceId', { id: '100', status: 'current', spaceId: 5, labels: { results: [] } }],
+      ['no labels', { id: '100', status: 'current', spaceId: 'sp-OPS' }],
+      ['labels results null', { id: '100', status: 'current', spaceId: 'sp-OPS', labels: { results: null } }],
+      ['a null body', null],
+    ];
+    it.each(getShapes)('page read with %s: that page fails, no create, label or record change', async (_n, reply) => {
+      const first = site();
+      await first.api.seedDemo(GOOD);
+      const record = structuredClone(first.store.get(KEY));
+      const again = site({ pageGetReply: reply });
+      again.pages.push(...structuredClone(first.pages));
+      for (const [k, v] of first.store) again.store.set(k, structuredClone(v));
+      const r = await again.api.seedDemo(GOOD);
+      expect(pageItems(r)[0].status).toBe('failed');
+      expect(pageWrites(again)).toEqual([]);
+      expect(again.store.get(KEY)).toEqual(record);
+      expect(again.pages).toHaveLength(2);
+    });
+
+    const createShapes = [['no id', {}], ['a non numeric id', { id: 'abc' }], ['an id of null', { id: null }], ['a null body', null]];
+    it.each(createShapes)('page create with %s: the page fails and nothing is recorded or labelled', async (_n, reply) => {
+      const s = site({ pageCreateReply: reply });
+      const r = await s.api.seedDemo(GOOD);
+      expect(s.sent.filter((c) => c.kind === 'pcreate').map((c) => c.path)).toEqual(['/wiki/api/v2/pages', '/wiki/api/v2/pages']);
+      expect(pageItems(r).map((i) => i.status)).toEqual(['failed', 'failed']);
+      expect(s.sent.filter((c) => c.kind === 'label')).toEqual([]);
+      expect(s.store.get(KEY)).toBeUndefined();
+    });
   });
 });
