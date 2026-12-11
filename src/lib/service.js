@@ -10,8 +10,8 @@
 //   or writing data. Checks fail closed: if one cannot be made, nothing is returned or written.
 
 import {
-  adfToText, buildAssetJql, buildSopCql, extractAssetId, inferAssetType, inferSymptom,
-  isValidIssueKey, normaliseAssetId, normaliseList, parseSop, rankSops, sopQuery, summariseHistory,
+  adfToText, buildAssetJql, buildSopCql, describeMtbf, extractAssetId, inferAssetType, inferSymptom,
+  isValidIssueKey, meanDaysBetween, normaliseAssetId, normaliseList, parseSop, rankSops, sopQuery, summariseHistory,
 } from './matcher.js';
 import { loadConfig } from './config.js';
 import { buildSignoffAdf, buildSignoffRecord, INTERNAL_COMMENT_PROPERTIES } from './signoff.js';
@@ -21,6 +21,14 @@ const TECH_MAX = 100;
 const SEARCH_MAX = 50;
 const SOP_RESULTS = 3;
 const SOP_CANDIDATES_CHECKED = 10;
+const MAX_ASSET_SIGNOFFS_KEPT = 10;
+export const LABEL_SIGNED_OFF = 'fieldops-signed-off';
+export const LABEL_PARTS_NEEDED = 'parts-needed';
+const LABELS_NO_EDIT = 'The sign-off comment was posted, but you cannot edit this issue, so the labels were not added.';
+const LABELS_REFUSED = 'The sign-off comment was posted, but Jira would not accept the labels (the Labels field may be missing from this issue\'s screen).';
+const LABELS_FAILED = 'The sign-off comment was posted, but the labels could not be added.';
+const NO_PROCEDURE_NEXT_STEP =
+  'No matching procedure was found. Search again with a different equipment type or symptom, or ask an administrator to add a repair procedure page in Confluence.';
 
 const ID_RE = /^\d{1,18}$/;
 const ITEM_RE = /^[sp]-[a-z0-9]{1,13}(-\d{1,3})?$/;
@@ -158,7 +166,59 @@ export function createService({ requestJira, requestConfluence, route, storage, 
     }));
     const truncated = Boolean(data.nextPageToken) || (data.issues ?? []).length >= SEARCH_MAX;
     const { repeatWindowDays, repeatThreshold } = await getConfig();
-    return { assetId: id, ...summariseHistory(issues, now(), { currentKey, windowDays: repeatWindowDays, threshold: repeatThreshold }), truncated };
+    // Same visible list as everything above: tickets the caller cannot see never count here either.
+    const mean = meanDaysBetween(issues.map((i) => i.created));
+    return {
+      assetId: id,
+      ...summariseHistory(issues, now(), { currentKey, windowDays: repeatWindowDays, threshold: repeatThreshold }),
+      truncated,
+      mtbfDays: mean === null ? null : Math.round(mean * 10) / 10,
+      mtbfText: describeMtbf(mean),
+      partsLastTime: await partsUsedLastTime(id, currentKey),
+    };
+  }
+
+  /** Which of these issue ids the caller can see: one bounded call, as the user or checked for the actor. */
+  async function visibleIssueIds(ids) {
+    if (actor) return allowedIssueIds(['BROWSE_PROJECTS'], ids);
+    const data = await json(
+      await requestJira(route`/rest/api/3/search/jql`, {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        // The ids were validated as plain numbers when they were read from storage.
+        body: JSON.stringify({ jql: `id in (${ids.join(',')})`, fields: ['created'], maxResults: MAX_ASSET_SIGNOFFS_KEPT }),
+      }),
+      'Jira search',
+    );
+    return new Set((data?.issues ?? []).map((i) => String(i.id)));
+  }
+
+  /**
+   * "Parts used last time" for an asset: parts, date and source issue key of the newest earlier
+   * sign-off that asked for parts. It discloses another ticket's sign-off, so it is checked on
+   * every read: an entry shows only if the caller can see its source issue, and any failure or
+   * malformed stored value shows nothing. It never returns the procedure title.
+   */
+  async function partsUsedLastTime(assetId, currentKey) {
+    try {
+      const stored = await storage.get(`asset-signoffs:${assetId}`);
+      const entries = [];
+      for (const e of Array.isArray(stored) ? stored.slice(0, MAX_ASSET_SIGNOFFS_KEPT) : []) {
+        const issueId = String(e?.issueId ?? '');
+        const signedAt = Date.parse(e?.signedAt);
+        if (!ID_RE.test(issueId) || !Number.isSafeInteger(Number(issueId)) || !isValidIssueKey(e?.issueKey) || !Number.isFinite(signedAt)) continue;
+        if (e.issueKey === currentKey) continue;
+        const parts = normaliseList(e.partsNeeded);
+        if (parts.length) entries.push({ issueId, issueKey: e.issueKey, signedAt: new Date(signedAt).toISOString(), parts });
+      }
+      if (entries.length === 0) return null;
+      const visible = await visibleIssueIds([...new Set(entries.map((e) => e.issueId))]);
+      const hit = entries.find((e) => visible.has(e.issueId));
+      return hit ? { parts: hit.parts, signedAt: hit.signedAt, issueKey: hit.issueKey } : null;
+    } catch (err) {
+      console.error(`FieldOps parts-last-time not shown: ${err?.name ?? 'Error'}`);
+      return null;
+    }
   }
 
   async function findRepairSop({ assetType, symptom, text }) {
@@ -166,7 +226,7 @@ export function createService({ requestJira, requestConfluence, route, storage, 
     const query = sopQuery({ assetType, symptom, text, assetPrefixes: config.assetPrefixes });
     if (query.typeTerms.length + query.symptomTerms.length + query.keywordTerms.length === 0) {
       // A ticket with nothing searchable in it simply has no procedure; no input at all is a mistake.
-      if (String(text ?? '').trim()) return { assetType: assetType ?? null, symptom: symptom ?? null, cql: null, matches: [] };
+      if (String(text ?? '').trim()) return { assetType: assetType ?? null, symptom: symptom ?? null, cql: null, matches: [], nextStep: NO_PROCEDURE_NEXT_STEP };
       throw new InputError('assetType, symptom or a description of the fault is required');
     }
     const cql = buildSopCql(query, config);
@@ -194,7 +254,7 @@ export function createService({ requestJira, requestConfluence, route, storage, 
       ranked = readable;
     }
     const matches = ranked.map((p) => ({ id: p.id, title: p.title, url: p.url, score: p.score, ...parseSop(p.body) }));
-    return { assetType: assetType ?? null, symptom: symptom ?? null, cql, matches };
+    return { assetType: assetType ?? null, symptom: symptom ?? null, cql, matches, ...(matches.length === 0 && { nextStep: NO_PROCEDURE_NEXT_STEP }) };
   }
 
   /** One call for a whole triage: the ticket, the asset's history and the best procedure. */
@@ -212,6 +272,7 @@ export function createService({ requestJira, requestConfluence, route, storage, 
       asset: { id: ctx.assetId, type: ctx.assetType, symptom: ctx.symptom },
       history,
       procedure: matches[0] ?? null,
+      ...(matches.length === 0 && { nextStep: NO_PROCEDURE_NEXT_STEP }),
       otherProcedures: matches.slice(1).map(({ id, title, url }) => ({ id, title, url })),
     };
   }
@@ -313,7 +374,53 @@ export function createService({ requestJira, requestConfluence, route, storage, 
       console.error(`FieldOps sign-off audit copy not saved: ${err?.name ?? 'Error'}`);
     }
 
-    return { ok: true, issueKey: issue.key, commentId: comment?.id ?? null, signedAt: record.signedAt, stepsRecorded: steps.length, partsRequested: parts, auditCopySaved };
+    // Second copy by asset (last 10), read later as "parts used last time". Same rule as above:
+    // a failure is reported, never a failed sign-off. The key comes from the normalised asset id.
+    let assetCopySaved = null;
+    if (record.assetId) {
+      assetCopySaved = true;
+      try {
+        const key = `asset-signoffs:${record.assetId}`;
+        const earlier = await storage.get(key);
+        const entry = { issueId: issue.id, issueKey: issue.key, signedAt: record.signedAt, partsNeeded: parts, sopTitle: record.sopTitle };
+        await storage.set(key, [entry, ...(Array.isArray(earlier) ? earlier : [])].slice(0, MAX_ASSET_SIGNOFFS_KEPT));
+      } catch (err) {
+        assetCopySaved = false;
+        console.error(`FieldOps sign-off asset copy not saved: ${err?.name ?? 'Error'}`);
+      }
+    }
+
+    const labels = await addSignoffLabels(issue.id, parts.length > 0);
+
+    return { ok: true, issueKey: issue.key, commentId: comment?.id ?? null, signedAt: record.signedAt, stepsRecorded: steps.length, partsRequested: parts, auditCopySaved, assetCopySaved, ...labels };
+  }
+
+  /**
+   * Labels follow the sign-off with the same authority as the sign-off itself: as the user, Jira
+   * decides; as the app, the caller must hold EDIT_ISSUES on the issue or nothing is changed.
+   * "add" never replaces labels already on the issue. Any failure only means labelsAdded: false.
+   */
+  async function addSignoffLabels(issueId, partsRequested) {
+    const names = partsRequested ? [LABEL_SIGNED_OFF, LABEL_PARTS_NEEDED] : [LABEL_SIGNED_OFF];
+    try {
+      if (actor && !(await allowedIssueIds(['EDIT_ISSUES'], [issueId])).has(issueId)) {
+        return { labelsAdded: false, labelsNote: LABELS_NO_EDIT };
+      }
+      await json(
+        await requestJira(route`/rest/api/3/issue/${issueId}`, {
+          method: 'PUT',
+          headers: JSON_HEADERS,
+          body: JSON.stringify({ update: { labels: names.map((add) => ({ add })) } }),
+        }),
+        'Adding labels',
+      );
+      return { labelsAdded: true };
+    } catch (err) {
+      console.error(`FieldOps sign-off labels not added: ${err instanceof HttpError ? err.message : (err?.name ?? 'Error')}`);
+      if (err instanceof HttpError && (err.status === 401 || err.status === 403)) return { labelsAdded: false, labelsNote: LABELS_NO_EDIT };
+      if (err instanceof HttpError && (err.status === 400 || err.status === 404)) return { labelsAdded: false, labelsNote: LABELS_REFUSED };
+      return { labelsAdded: false, labelsNote: LABELS_FAILED };
+    }
   }
 
   return { getIssueContext, getAssetHistory, findRepairSop, triageTicket, getChecklist, setChecklistItem, logDiagnosticSignoff };

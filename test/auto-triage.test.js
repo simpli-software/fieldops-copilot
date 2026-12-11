@@ -496,3 +496,19 @@ describe('failures are swallowed and logged without payload', () => {
     expect(s.requestJira.mock.calls.filter(([p]) => /\/comment$/.test(p))).toHaveLength(1);
   });
 });
+
+describe('parts used last time stays out of the automatic note', () => {
+  it('never reads the by-asset sign-off copy and never writes parts into the note', async () => {
+    const stored = [{ issueId: '10010', issueKey: 'FLEET-10', signedAt: daysAgo(5), partsNeeded: ['SECRET-PART-7'], sopTitle: 'Private title' }];
+    const s = setup({
+      search: [past(10), past(11)],
+      pages: [PAGE],
+      hooks: { storageGet: (k) => (k.startsWith('asset-signoffs:') ? stored : undefined) },
+    });
+    await s.run(EVENT);
+    expect(s.comments).toHaveLength(1);
+    expect(bodyText(s.comments[0])).not.toContain('SECRET-PART-7');
+    expect(bodyText(s.comments[0])).not.toMatch(/parts used|Private title/i);
+    expect(s.storage.get.mock.calls.map(([k]) => k).filter((k) => String(k).startsWith('asset-signoffs'))).toEqual([]);
+  });
+});
