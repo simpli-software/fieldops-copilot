@@ -2,7 +2,7 @@
 // Pure functions only: no Forge APIs, no clock reads, no randomness.
 // Everything here is unit tested in test/matcher.test.js.
 
-import { DEFAULT_CONFIG } from './config.js';
+import { DEFAULT_CONFIG, LABEL_RE, SPACE_RE } from './config.js';
 
 // Settings (asset prefixes, procedure labels, repeat window and threshold) come in as arguments.
 // The defaults here only fill an omitted argument; the service always passes the stored settings.
@@ -206,8 +206,8 @@ export function isProcedurePage(page, procedureLabels = DEFAULT_CONFIG.procedure
  * they cannot break out of the quotes; they are still checked here.
  */
 export function buildSopCql(query, { procedureLabels = DEFAULT_CONFIG.procedureLabels, procedureSpaceKey = null } = {}) {
-  if (!procedureLabels.every((l) => /^[a-z0-9-]{2,40}$/.test(l))) throw new Error('Invalid procedure label');
-  if (procedureSpaceKey !== null && !/^~?[A-Za-z0-9]{1,64}$/.test(procedureSpaceKey)) throw new Error('Invalid space key');
+  if (!procedureLabels.every((l) => LABEL_RE.test(l))) throw new Error('Invalid procedure label');
+  if (procedureSpaceKey !== null && !SPACE_RE.test(procedureSpaceKey)) throw new Error('Invalid space key');
   const terms = [...query.typeTerms, ...query.symptomTerms, ...query.contextTerms, ...query.keywordTerms].slice(0, 14);
   if (terms.length === 0) throw new Error('Nothing to search for');
   const looksLikeProcedure = [

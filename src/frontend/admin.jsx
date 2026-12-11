@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import ForgeReconciler, {
   Checkbox, ErrorMessage, Heading, HelperMessage, Label, LoadingButton, Lozenge, SectionMessage, Spinner, Stack,
   Text, Textfield,
@@ -60,6 +60,7 @@ function App() {
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(null);
+  const saving = useRef(false);
 
   useEffect(() => {
     call('getSettings').then((r) => {
@@ -78,9 +79,12 @@ function App() {
   };
 
   const save = async () => {
+    if (saving.current) return; // a second click before the page re-renders
+    saving.current = true;
     setBusy(true);
     setMessage(null);
     const r = await call('saveSettings', { config: form });
+    saving.current = false;
     setBusy(false);
     if (r.error) {
       setErrors({});
@@ -110,7 +114,7 @@ function App() {
           {errors.autoTriage && <ErrorMessage>{errors.autoTriage}</ErrorMessage>}
         </Stack>
         {message && <SectionMessage appearance={message.appearance}><Text>{message.text}</Text></SectionMessage>}
-        <LoadingButton appearance="primary" isLoading={busy} onClick={save}>Save</LoadingButton>
+        <LoadingButton appearance="primary" isLoading={busy} isDisabled={busy} onClick={save}>Save</LoadingButton>
       </Stack>
     </Stack>
   );

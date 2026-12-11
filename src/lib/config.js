@@ -13,8 +13,8 @@ export const DEFAULT_CONFIG = Object.freeze({
 });
 
 const PREFIX_RE = /^[A-Z]{2,10}$/;
-const LABEL_RE = /^[a-z0-9-]{2,40}$/;
-const SPACE_RE = /^~?[A-Za-z0-9]{1,64}$/;
+export const LABEL_RE = /^[a-z0-9-]{2,40}$/;
+export const SPACE_RE = /^~?[A-Za-z0-9]{1,64}$/;
 
 const copyDefaults = () => ({
   ...DEFAULT_CONFIG,
@@ -38,7 +38,8 @@ function listField(raw, { label, re, min, max, fix, hint }, errors, key) {
   const items = [...new Set(list.map((x) => (typeof x === 'string' ? fix(x) : x)))];
   const bad = items.find((x) => typeof x !== 'string' || !re.test(x));
   if (bad !== undefined) {
-    errors[key] = `${label}: "${String(bad).slice(0, 40)}" is not valid. ${hint}`;
+    // Never stringify a non-string entry: its toString may throw.
+    errors[key] = `${label}: ${typeof bad === 'string' ? `"${bad.slice(0, 40)}"` : 'an entry'} is not valid. ${hint}`;
     return null;
   }
   if (items.length < min || items.length > max) {

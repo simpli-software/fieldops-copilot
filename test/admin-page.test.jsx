@@ -67,4 +67,17 @@ describe('settings page', () => {
     expect(field(root, 'repeatWindowDays').props.isInvalid).toBe(false);
     expect(text(root)).toContain('Settings saved.');
   });
+
+  it('sends one save for a double click and disables the button while saving', async () => {
+    let finish;
+    const saveSettings = vi.fn(() => new Promise((r) => { finish = r; }));
+    const root = await mount({ getSettings: () => ({ config: CONFIG, setup: { confluenceReachable: true } }), saveSettings });
+    const click = () => root.root.findByType('LoadingButton').props.onClick();
+    await act(async () => { click(); click(); });
+    expect(saveSettings).toHaveBeenCalledTimes(1);
+    expect(root.root.findByType('LoadingButton').props.isDisabled).toBe(true);
+    await act(async () => finish({ saved: true, config: CONFIG }));
+    await flush();
+    expect(root.root.findByType('LoadingButton').props.isDisabled).toBe(false);
+  });
 });

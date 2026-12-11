@@ -424,6 +424,29 @@ describe('settings', () => {
     expect((await b.svc.findRepairSop({ assetType: 'forklift', symptom: 'hydraulic leak' })).matches.map((m) => m.id)).toEqual(['5']);
   });
 
+  it('a stored threshold of 3 needs 3 tickets in the window, not 2', async () => {
+    const storage = memoryStorage();
+    storage._m.set('config', { repeatWindowDays: 90, repeatThreshold: 3 });
+    const two = make({ storage });
+    two.requestJira.mockResolvedValue(ok({ issues: searchHits.slice(0, 2) }));
+    // two past tickets inside the window plus none else: below the threshold of 3
+    expect(await two.svc.getAssetHistory({ assetId: 'ASSET-402', currentKey: 'FLEET-9' })).toMatchObject({ failuresInWindow: 2, repeatFailure: false });
+    const three = make({ storage });
+    three.requestJira.mockResolvedValue(ok({ issues: searchHits.slice(0, 3) }));
+    expect(await three.svc.getAssetHistory({ assetId: 'ASSET-402', currentKey: 'FLEET-9' })).toMatchObject({ failuresInWindow: 3, repeatFailure: true });
+  });
+
+  it('findRepairSop leaves the stored asset prefix out of the search terms', async () => {
+    const storage = memoryStorage();
+    storage._m.set('config', { assetPrefixes: ['CR'] });
+    const { svc, requestConfluence } = make({ storage });
+    requestConfluence.mockResolvedValue(ok({ results: [] }));
+    await svc.findRepairSop({ text: 'Crane CR-7 fraying' });
+    const cql = decodeURIComponent(requestConfluence.mock.calls[0][0]);
+    expect(cql).toContain('fraying');
+    expect(cql.toLowerCase()).not.toMatch(/"cr"|cr-7|"cr-/);
+  });
+
   it('the repeat window and threshold come from the settings', async () => {
     const storage = memoryStorage();
     storage._m.set('config', { repeatWindowDays: 7, repeatThreshold: 2 });

@@ -107,4 +107,22 @@ describe('loadConfig / saveConfig', () => {
     expect(s.set).not.toHaveBeenCalled();
     expect(s._m.get('config')).toEqual({ assetPrefixes: ['CR'] });
   });
+
+  it('names a bad entry without stringifying it, even when it is a crafted object', () => {
+    const hostile = JSON.parse('[{"toString":1}]');
+    const e = errorsOf({ assetPrefixes: hostile, procedureLabels: [{ toString: 1 }] });
+    expect(e.assetPrefixes).toContain('an entry is not valid');
+    expect(e.procedureLabels).toContain('an entry is not valid');
+    expect(errorsOf({ assetPrefixes: [Object.create(null)] }).assetPrefixes).toContain('an entry is not valid');
+  });
+
+  it('rejects characters that could break out of a CQL quote, and enforces the length limits', () => {
+    expect(errorsOf({ procedureLabels: ['a"b'] }).procedureLabels).toBeDefined();
+    expect(errorsOf({ procedureSpaceKey: 'A"B' }).procedureSpaceKey).toBeDefined();
+    expect(errorsOf({ procedureSpaceKey: 'OPS)' }).procedureSpaceKey).toBeDefined();
+    expect(errorsOf({ assetPrefixes: ['ABCDEFGHIJK'] }).assetPrefixes).toBeDefined();
+    expect(errorsOf({ assetPrefixes: ['ABCDEFGHIJ'] })).toEqual({});
+    expect(errorsOf({ procedureLabels: ['a'.repeat(41)] }).procedureLabels).toBeDefined();
+    expect(errorsOf({ procedureLabels: ['a'.repeat(40)] })).toEqual({});
+  });
 });

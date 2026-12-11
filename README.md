@@ -14,7 +14,7 @@ The panel (`jira:issuePanel`, key `fieldops-panel`) appears on Jira and JSM issu
 
 The panel has three cards.
 
-1. **Asset history.** Shows the last 3 past tickets for the asset, and the last technician note. If the asset has 2 or more tickets in the last 90 days (counting the current one), a repeat-failure alert shows.
+1. **Asset history.** Shows the last 3 past tickets for the asset, and the last technician note. If the asset has the set number of tickets (2 by default, counting the current one) inside the repeat window (90 days by default), a repeat-failure alert shows.
 2. **Repair SOP.** Shows the matching Confluence SOP. Safety items come first. Steps are checkboxes. Ticks are saved per issue in Forge storage.
 3. **Sign-off.** Tick the parts from the SOP, add other parts, and type the technician's name. One button posts a structured compliance comment on the ticket. On Jira Service Management it is an internal note, so customers do not see it. The comment has the technician's name, the UTC time, an @mention of the user who submitted it, the asset, the procedure, the completed steps and the parts needed.
 
@@ -23,7 +23,7 @@ The panel has three cards.
 The Rovo MCP module (`rovo:mcp`, key `fieldops-mcp`, named "FieldOps Copilot MCP") exposes four tools.
 
 - `triage-ticket` (GET): one call for a whole triage. Takes an issue key and returns the ticket, the detected asset, its history with the repeat-failure flag, and the matching procedure.
-- `get-asset-history` (GET): past breakdown tickets for an asset, the repeat-failure count for the last 90 days, and the last technician note.
+- `get-asset-history` (GET): past breakdown tickets for an asset, the repeat-failure count for the configured window (90 days by default), and the last technician note.
 - `find-repair-sop` (GET): searches Confluence for the procedure that matches an asset type and symptom. Returns steps, the safety checklist and part numbers.
 - `log-diagnostic-signoff` (CREATE): records a sign-off with the completed steps and parts needed, and posts the compliance comment on the issue.
 
@@ -221,7 +221,7 @@ Matching is deterministic. The app does not use an AI model.
   - it mentions the symptom, when the symptom is known;
   - when only one of the two is known, it also mentions another word from the ticket. A truck ticket about a slipping transmission is never answered with a truck brake procedure.
   - a ticket that names only the equipment ("Forklift not working") gets no procedure, because any pick would be a guess.
-- **Repeat failure.** The asset is flagged when it has 2 or more tickets, including the current one, in the last 90 days.
+- **Repeat failure.** The asset is flagged when it has the configured number of tickets (2 by default), including the current one, inside the repeat window (90 days by default).
 
 ## Configuration
 

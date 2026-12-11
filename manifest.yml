@@ -43,7 +43,7 @@ modules:
       name: Get asset history
       function: get-asset-history-fn
       actionVerb: GET
-      description: Past Jira/JSM breakdown tickets for an equipment or fleet asset, the repeat-failure count for the last 90 days, and the last technician note.
+      description: Past Jira/JSM breakdown tickets for an equipment or fleet asset, the repeat-failure count for the configured window (90 days by default), and the last technician note.
       inputs:
         assetId:
           title: Asset ID
