@@ -1,5 +1,7 @@
 # Build plan: Codegeist 2026 entry
 
+Note: the product was renamed from FieldOps Copilot to Old Hand on 2026-12-10; this plan keeps the old name.
+
 Status: scope approved 2026-12-10. Builds on PR #6 (`fix/eval-round-2`).
 
 ## Goal and judge

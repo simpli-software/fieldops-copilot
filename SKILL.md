@@ -1,27 +1,27 @@
 ---
-name: fieldops-triage
-description: Triage a fleet, trades or field-equipment maintenance ticket in Jira or Jira Service Management using the FieldOps Copilot MCP server. One call returns the ticket, the asset's breakdown history with a repeat-failure flag, and the matching Confluence repair procedure with safety steps and parts. After the technician confirms, logs a diagnostic sign-off on the ticket. Use when the user runs /fieldops-triage <ISSUE-KEY> or asks to triage a maintenance ticket.
+name: oldhand-triage
+description: Triage a fleet, trades or field-equipment maintenance ticket in Jira or Jira Service Management using the Old Hand MCP server. One call returns the ticket, the asset's breakdown history with a repeat-failure flag, and the matching Confluence repair procedure with safety steps and parts. After the technician confirms, logs a diagnostic sign-off on the ticket. Use when the user runs /oldhand-triage <ISSUE-KEY> or asks to triage a maintenance ticket.
 argument-hint: <ISSUE-KEY>
 ---
 
-# /fieldops-triage
+# /oldhand-triage
 
-Triage one maintenance ticket with the FieldOps Copilot MCP tools. Licence: MIT.
+Triage one maintenance ticket with the Old Hand MCP tools. Licence: MIT.
 
 ## Setup (once)
 
-1. A site admin installs FieldOps Copilot on the Atlassian site and turns its tools on:
-   Atlassian Administration > Apps > Sites > your site > Connected apps > FieldOps Copilot > Tools.
-2. Open the FieldOps Copilot panel on any Jira issue once and allow access when asked.
+1. A site admin installs Old Hand on the Atlassian site and turns its tools on:
+   Atlassian Administration > Apps > Sites > your site > Connected apps > Old Hand > Tools.
+2. Open the Old Hand panel on any Jira issue once and allow access when asked.
 3. Add the server to Claude Code, using the app ID (the UUID at the end of `app.id` in `manifest.yml`):
 
    ```bash
-   claude mcp add --transport http fieldops https://mcp.atlassian.com/forge/<appId>
+   claude mcp add --transport http oldhand https://mcp.atlassian.com/forge/<appId>
    ```
 
-4. Run `/mcp` in Claude Code, pick `fieldops`, and finish the Atlassian sign-in (choose your site).
-5. Copy this file to `~/.claude/skills/fieldops-triage/SKILL.md` (all projects) or
-   `.claude/skills/fieldops-triage/SKILL.md` (one repo).
+4. Run `/mcp` in Claude Code, pick `oldhand`, and finish the Atlassian sign-in (choose your site).
+5. Copy this file to `~/.claude/skills/oldhand-triage/SKILL.md` (all projects) or
+   `.claude/skills/oldhand-triage/SKILL.md` (one repo).
 
 No other MCP server is needed.
 
@@ -40,7 +40,7 @@ Any tool can return `{ "error": "..." }`; show that message to the user and stop
 
 ## Steps
 
-The argument is the issue key, e.g. `/fieldops-triage FLEET-42`. If it is missing or does not
+The argument is the issue key, e.g. `/oldhand-triage FLEET-42`. If it is missing or does not
 look like `ABC-123`, ask for it.
 
 1. **Triage.** Call `triage-ticket` with `issueKey`.

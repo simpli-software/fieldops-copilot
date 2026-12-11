@@ -1,7 +1,7 @@
 {
-  "name": "fieldops-copilot",
+  "name": "old-hand",
   "version": "0.1.0",
-  "description": "FieldOps Copilot: Forge app for fleet, trades and field equipment maintenance in Jira/JSM, with a Rovo MCP server.",
+  "description": "Old Hand: Forge app for fleet, trades and field equipment maintenance in Jira/JSM, with a Rovo MCP server.",
   "scripts": {
     "test": "vitest run --reporter=dot",
     "lint:forge": "node scripts/lint-offline.mjs",

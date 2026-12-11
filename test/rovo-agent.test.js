@@ -4,14 +4,14 @@ import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 
 const manifest = parse(readFileSync('manifest.yml', 'utf8'));
-const agent = manifest.modules['rovo:agent']?.find((a) => a.key === 'fieldops-triage-agent');
+const agent = manifest.modules['rovo:agent']?.find((a) => a.key === 'oldhand-triage-agent');
 const prompt = agent?.prompt ?? '';
 const actionKeys = (manifest.modules.action ?? []).map((a) => a.key);
 
-describe('rovo:agent fieldops-triage-agent', () => {
+describe('rovo:agent oldhand-triage-agent', () => {
   it('exists with its name', () => {
     expect(manifest.modules['rovo:agent']).toHaveLength(1);
-    expect(agent.name).toBe('FieldOps Triage');
+    expect(agent.name).toBe('Old Hand');
     expect(agent.name.length).toBeLessThanOrEqual(30);
     expect(agent.description.length).toBeLessThanOrEqual(255);
   });

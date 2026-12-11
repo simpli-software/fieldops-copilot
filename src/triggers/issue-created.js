@@ -6,7 +6,7 @@ export async function handler(event) {
   try {
     return await autoTriageAsApp()(event);
   } catch (err) {
-    console.error(`FieldOps auto-triage stopped: ${err?.name ?? 'Error'}`);
+    console.error(`Old Hand auto-triage stopped: ${err?.name ?? 'Error'}`);
     return { posted: false, reason: 'error' };
   }
 }

@@ -474,7 +474,7 @@ describe('sign-off labels', () => {
     const puts = labelCalls(requestJira);
     expect(puts).toHaveLength(1);
     expect(puts[0][0]).toBe('/rest/api/3/issue/10042');
-    expect(JSON.parse(puts[0][1].body)).toEqual({ update: { labels: [{ add: 'fieldops-signed-off' }, { add: 'parts-needed' }] } });
+    expect(JSON.parse(puts[0][1].body)).toEqual({ update: { labels: [{ add: 'oldhand-signed-off' }, { add: 'parts-needed' }] } });
     expect(puts[0][1].body).not.toContain('"fields"'); // never overwrites the labels field
   });
 
@@ -482,7 +482,7 @@ describe('sign-off labels', () => {
     const requestJira = jiraSite({ issues: issue9 });
     const { svc } = make({ requestJira });
     await svc.logDiagnosticSignoff(signoff());
-    expect(JSON.parse(labelCalls(requestJira)[0][1].body).update.labels).toEqual([{ add: 'fieldops-signed-off' }]);
+    expect(JSON.parse(labelCalls(requestJira)[0][1].body).update.labels).toEqual([{ add: 'oldhand-signed-off' }]);
   });
 
   it.each([

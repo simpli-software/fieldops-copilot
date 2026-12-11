@@ -1,4 +1,4 @@
-// Deterministic matching utilities for FieldOps Copilot.
+// Deterministic matching utilities for Old Hand.
 // Pure functions only: no Forge APIs, no clock reads, no randomness.
 // Everything here is unit tested in test/matcher.test.js.
 
