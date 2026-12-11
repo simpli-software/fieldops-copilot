@@ -1,6 +1,6 @@
 # FieldOps Copilot
 
-FieldOps Copilot is a Forge app for Jira and Jira Service Management (JSM). It helps teams that maintain fleets, trades work and field equipment. On a breakdown ticket, it shows the asset's past tickets, flags repeat failures, finds the matching Confluence repair procedure (SOP), and records a technician's diagnostic sign-off on the ticket. The same three actions are also exposed to Claude Code through a Rovo MCP server.
+FieldOps Copilot is a Forge app for Jira and Jira Service Management (JSM). It helps teams that maintain fleets, trades work and field equipment. On a breakdown ticket, it shows the asset's past tickets, flags repeat failures, finds the matching Confluence repair procedure (SOP), and records a technician's diagnostic sign-off on the ticket. The same capabilities are also exposed to Claude Code and other MCP clients through a Rovo MCP server.
 
 It is for maintenance supervisors, technicians and dispatchers who work asset breakdown tickets in Jira or JSM and keep their repair procedures in Confluence.
 
@@ -20,19 +20,21 @@ The panel has three cards.
 
 ### MCP server
 
-The Rovo MCP module (`rovo:mcp`, key `fieldops-mcp`, named "FieldOps Copilot MCP") exposes three actions.
+The Rovo MCP module (`rovo:mcp`, key `fieldops-mcp`, named "FieldOps Copilot MCP") exposes four tools.
 
+- `triage-ticket` (GET): one call for a whole triage. Takes an issue key and returns the ticket, the detected asset, its history with the repeat-failure flag, and the matching procedure.
 - `get-asset-history` (GET): past breakdown tickets for an asset, the repeat-failure count for the last 90 days, and the last technician note.
 - `find-repair-sop` (GET): searches Confluence for the procedure that matches an asset type and symptom. Returns steps, the safety checklist and part numbers.
 - `log-diagnostic-signoff` (CREATE): records a sign-off with the completed steps and parts needed, and posts the compliance comment on the issue.
 
-Panel calls run as the signed-in user, so a user sees only what Jira and Confluence let them see. The MCP actions run as the app, because external MCP clients hit a known asUser consent issue. To keep the same access rules, each MCP action reads the calling user from the Forge context and checks that user's permissions before it returns or writes anything:
+Access works the same way everywhere: a user only ever sees or changes what Jira and Confluence already let them.
 
-- `get-asset-history` returns only issues the caller can browse, and never shows role- or group-restricted comments.
-- `find-repair-sop` returns only pages the caller can read.
-- `log-diagnostic-signoff` posts only if the caller can browse and comment on the issue, and the comment @mentions the caller.
+- The panel runs as the signed-in user.
+- Each MCP tool also runs as the calling user first. Some external MCP clients hit a known Forge issue where the user has not granted the app access yet. Only in that case does the tool run as the app, and it then checks the calling user's own permissions before it returns or writes anything: issues the caller can browse, pages the caller can read, and comment permission for a sign-off. Role- or group-restricted comments are never shown.
+- If neither route works, the tool shows nothing and tells the user to open the panel once and allow access.
+- The user's identity always comes from the Forge invocation, never from tool inputs. The sign-off comment @mentions the caller.
 
-Calls with no signed-in user are refused. If a permission check cannot be made, the action returns an error and shows or writes nothing. A site admin also has to turn the tools on (see [Enable the MCP server](#enable-the-mcp-server)). Only the three tools above are exposed.
+A site admin also has to turn the tools on (see [Enable the MCP server](#enable-the-mcp-server)). Only the four tools above are exposed.
 
 ## Requirements
 
@@ -113,7 +115,9 @@ A site admin must turn the tools on. External MCP access for Forge apps is in Pr
 
 1. Open Atlassian Administration.
 2. Go to Apps > Sites > your site > Connected apps > FieldOps Copilot > Tools.
-3. Turn on the three tools: `get-asset-history`, `find-repair-sop` and `log-diagnostic-signoff`.
+3. Turn on the four tools: `triage-ticket`, `get-asset-history`, `find-repair-sop` and `log-diagnostic-signoff`.
+
+Rovo must be active on the site. Each user should also open the FieldOps Copilot panel on a Jira issue once and allow access.
 
 **Known issue.** If enabling tools fails with "not allowed to expose its tools" while the app is installed in both Jira and Confluence, try one of these:
 
@@ -146,7 +150,7 @@ Then run the skill on a ticket. The key below is an example:
 /fieldops-triage FLEET-42
 ```
 
-The skill needs a Jira or Atlassian MCP server, for example the Atlassian Rovo MCP server, so it can read the ticket. You can also paste the issue text instead. FieldOps Copilot does not expose a "read issue" tool.
+No other MCP server is needed: the `triage-ticket` tool reads the ticket itself.
 
 The skill reads the ticket, checks the asset history, and finds the SOP. It asks for confirmation before it writes anything to the ticket.
 
@@ -207,13 +211,16 @@ The seed prints the keys of the forklift and bus tickets. Confluence search inde
 Matching is deterministic. The app does not use an AI model.
 
 - **Asset ID.** A regular expression reads the asset tag from the summary and description.
-- **Asset type and symptom.** Keywords in the text give the asset type (for example forklift or bus) and the symptom (for example overheating or leak).
-- **History.** A JQL text search in Jira finds every ticket that mentions the asset ID. The current issue is left out of the past-ticket list but counts toward the repeat-failure total.
-- **Repair SOP.** A CQL search in Confluence finds candidate pages. The app then scores each page locally:
-  - a title hit scores 5,
-  - a label hit scores 4,
-  - body hits score up to 3 for each search term,
-  - SOP pages get +3.
+- **Asset type and symptom.** Keywords in the text give the asset type (for example forklift or bus) and the symptom (for example overheating or leak). Plain word endings count, so "leaks" and "leaking" both match "leak".
+- **Other industries.** When the ticket uses words the app has no keyword for, it searches on the ticket's own significant words instead. A ticket about a conveyor belt finds a conveyor belt procedure.
+- **History.** A JQL search in Jira finds tickets with the asset ID in the summary or description. A passing mention in a comment on another ticket does not count. The current issue is left out of the past-ticket list but counts toward the repeat-failure total.
+- **Repair SOP.** A CQL search in Confluence finds candidate pages, and the app scores each one: a title hit scores 5, a label hit scores 4, and body hits score up to 3 for each search term.
+- **A wrong procedure is worse than none.** A page is only offered when all of these hold:
+  - it looks like a procedure: it has a label such as `sop`, `procedure`, `manual` or `checklist`, or one of those words in its title;
+  - it mentions the asset type, when the type is known;
+  - it mentions the symptom, when the symptom is known;
+  - when only one of the two is known, it also mentions another word from the ticket. A truck ticket about a slipping transmission is never answered with a truck brake procedure.
+  - a ticket that names only the equipment ("Forklift not working") gets no procedure, because any pick would be a guess.
 - **Repeat failure.** The asset is flagged when it has 2 or more tickets, including the current one, in the last 90 days.
 
 ## Permissions and data

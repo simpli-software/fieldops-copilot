@@ -3,14 +3,15 @@
 // or as the app (MCP), and can be tested with fakes.
 //
 // Access model:
-// - Panel: requests run asUser, so Jira and Confluence enforce the viewer's permissions.
-// - MCP: requests run asApp (remote MCP clients cannot complete asUser consent), so the
-//   service checks the calling user's permissions itself before returning or writing data.
-//   Checks fail closed: if a check cannot be made, nothing is returned or written.
+// - User mode (panel, and MCP tools by default): requests run asUser, so Jira and Confluence
+//   enforce the caller's permissions.
+// - App mode (MCP fallback when a remote client has no user consent yet): requests run asApp
+//   and `actor` is set, so the service checks that user's permissions itself before returning
+//   or writing data. Checks fail closed: if one cannot be made, nothing is returned or written.
 
 import {
   adfToText, buildAssetJql, buildSopCql, extractAssetId, inferAssetType, inferSymptom,
-  isValidIssueKey, normaliseAssetId, normaliseList, parseSop, rankSops, summariseHistory,
+  isValidIssueKey, normaliseAssetId, normaliseList, parseSop, rankSops, sopQuery, summariseHistory,
 } from './matcher.js';
 import { buildSignoffAdf, buildSignoffRecord } from './signoff.js';
 
@@ -24,6 +25,8 @@ const ID_RE = /^\d{1,18}$/;
 const ITEM_RE = /^[sp]-[a-z0-9]{1,13}(-\d{1,3})?$/;
 const ACCOUNT_RE = /^[a-zA-Z0-9:_-]{1,128}$/;
 const NOT_FOUND = 'Issue not found, or you do not have permission to comment on it';
+const NOT_FOUND_READ = 'Issue not found, or you do not have permission to view it';
+const DESCRIPTION_MAX = 1000;
 
 export class InputError extends Error {}
 
@@ -92,15 +95,24 @@ export function createService({ requestJira, requestConfluence, route, storage, 
 
   async function getIssueContext(issueKey) {
     if (!isValidIssueKey(issueKey)) throw new InputError('Invalid issue key');
-    const issue = await json(
-      await requestJira(route`/rest/api/3/issue/${issueKey}?fields=summary,description`),
-      'Issue lookup',
-    );
+    let issue;
+    try {
+      issue = await json(await requestJira(route`/rest/api/3/issue/${issueKey}?fields=summary,description`), 'Issue lookup');
+    } catch (err) {
+      if (err instanceof HttpError && (err.status === 404 || err.status === 403)) throw new InputError(NOT_FOUND_READ);
+      throw err;
+    }
+    if (actor) {
+      const id = String(issue?.id ?? '');
+      const allowed = ID_RE.test(id) ? await allowedIssueIds(['BROWSE_PROJECTS'], [id]) : new Set();
+      if (!allowed.has(id)) throw new InputError(NOT_FOUND_READ);
+    }
     const summary = issue.fields?.summary ?? '';
     const description = adfToText(issue.fields?.description);
     return {
-      issueKey,
+      issueKey: issue.key ?? issueKey,
       summary,
+      description: description.trim().slice(0, DESCRIPTION_MAX),
       assetId: extractAssetId(summary, description),
       assetType: inferAssetType(summary, description),
       symptom: inferSymptom(summary, description),
@@ -142,11 +154,14 @@ export function createService({ requestJira, requestConfluence, route, storage, 
     return { assetId: id, ...summariseHistory(issues, now(), { currentKey }), truncated };
   }
 
-  async function findRepairSop({ assetType, symptom }) {
-    if (!String(assetType ?? '').trim() && !String(symptom ?? '').trim()) {
-      throw new InputError('assetType or symptom is required');
+  async function findRepairSop({ assetType, symptom, text }) {
+    const query = sopQuery({ assetType, symptom, text });
+    if (query.typeTerms.length + query.symptomTerms.length + query.keywordTerms.length === 0) {
+      // A ticket with nothing searchable in it simply has no procedure; no input at all is a mistake.
+      if (String(text ?? '').trim()) return { assetType: assetType ?? null, symptom: symptom ?? null, cql: null, matches: [] };
+      throw new InputError('assetType, symptom or a description of the fault is required');
     }
-    const cql = buildSopCql(assetType ?? '', symptom ?? '');
+    const cql = buildSopCql(query);
     const data = await json(
       await requestConfluence(route`/wiki/rest/api/content/search?cql=${cql}&limit=25&expand=body.storage,metadata.labels`),
       'Confluence search',
@@ -161,7 +176,7 @@ export function createService({ requestJira, requestConfluence, route, storage, 
         labels: (p.metadata?.labels?.results ?? []).map((l) => l.name),
         url: p._links?.webui ? `${base}${p._links.webui}` : null,
       }));
-    let ranked = rankSops(pages, assetType, symptom, actor ? SOP_CANDIDATES_CHECKED : SOP_RESULTS);
+    let ranked = rankSops(pages, query, actor ? SOP_CANDIDATES_CHECKED : SOP_RESULTS);
     if (actor) {
       const readable = [];
       for (const p of ranked) {
@@ -172,6 +187,25 @@ export function createService({ requestJira, requestConfluence, route, storage, 
     }
     const matches = ranked.map((p) => ({ id: p.id, title: p.title, url: p.url, score: p.score, ...parseSop(p.body) }));
     return { assetType: assetType ?? null, symptom: symptom ?? null, cql, matches };
+  }
+
+  /** One call for a whole triage: the ticket, the asset's history and the best procedure. */
+  async function triageTicket({ issueKey }) {
+    const ctx = await getIssueContext(issueKey);
+    const history = ctx.assetId ? await getAssetHistory({ assetId: ctx.assetId, currentKey: ctx.issueKey }) : null;
+    let matches = [];
+    try {
+      ({ matches } = await findRepairSop({ assetType: ctx.assetType, symptom: ctx.symptom, text: ctx.summary }));
+    } catch (err) {
+      if (!(err instanceof InputError)) throw err; // nothing searchable in the ticket: no procedure
+    }
+    return {
+      issue: { key: ctx.issueKey, summary: ctx.summary, description: ctx.description },
+      asset: { id: ctx.assetId, type: ctx.assetType, symptom: ctx.symptom },
+      history,
+      procedure: matches[0] ?? null,
+      otherProcedures: matches.slice(1).map(({ id, title, url }) => ({ id, title, url })),
+    };
   }
 
   // Checklist ticks: one storage key per ticked item, scoped to issue id and SOP page id, so
@@ -258,13 +292,21 @@ export function createService({ requestJira, requestConfluence, route, storage, 
       'Posting comment',
     );
 
-    // Audit copy of the sign-off, kept with the app (last 20 per issue).
-    const key = `signoffs:${issue.id}`;
-    const history = (await storage.get(key)) ?? [];
-    await storage.set(key, [{ ...record, commentId: comment?.id ?? null }, ...history].slice(0, MAX_SIGNOFFS_KEPT));
+    // Audit copy of the sign-off, kept with the app (last 20 per issue). The comment is the
+    // record: once it is posted the sign-off has happened, so a storage failure must not be
+    // reported as a failed sign-off (a retry would post the comment twice).
+    let auditCopySaved = true;
+    try {
+      const key = `signoffs:${issue.id}`;
+      const history = (await storage.get(key)) ?? [];
+      await storage.set(key, [{ ...record, commentId: comment?.id ?? null }, ...history].slice(0, MAX_SIGNOFFS_KEPT));
+    } catch (err) {
+      auditCopySaved = false;
+      console.error(`FieldOps sign-off audit copy not saved: ${err?.name ?? 'Error'}`);
+    }
 
-    return { ok: true, issueKey: issue.key, commentId: comment?.id ?? null, signedAt: record.signedAt, stepsRecorded: steps.length, partsRequested: parts };
+    return { ok: true, issueKey: issue.key, commentId: comment?.id ?? null, signedAt: record.signedAt, stepsRecorded: steps.length, partsRequested: parts, auditCopySaved };
   }
 
-  return { getIssueContext, getAssetHistory, findRepairSop, getChecklist, setChecklistItem, logDiagnosticSignoff };
+  return { getIssueContext, getAssetHistory, findRepairSop, triageTicket, getChecklist, setChecklistItem, logDiagnosticSignoff };
 }

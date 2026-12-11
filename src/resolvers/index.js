@@ -14,7 +14,7 @@ resolver.define('getAssetHistory', ({ payload, context }) =>
 );
 
 resolver.define('findRepairSop', ({ payload }) =>
-  safely(() => serviceAsUser().findRepairSop({ assetType: payload?.assetType, symptom: payload?.symptom })),
+  safely(() => serviceAsUser().findRepairSop({ assetType: payload?.assetType, symptom: payload?.symptom, text: payload?.text })),
 );
 
 resolver.define('getChecklist', ({ payload, context }) =>

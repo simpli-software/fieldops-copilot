@@ -9,14 +9,14 @@ The script has two parts. The Jira panel comes first (0:20 to 2:40). Claude Code
 Do this before you hit record.
 
 - Install the app on your test site (see the README, Install and deploy).
-- Enable the three MCP tools for the installation (see the README, Enable the MCP server).
+- Enable the four MCP tools for the installation (see the README, Enable the MCP server). Open the panel on one issue and allow access.
 - Run `node scripts/seed-demo.mjs --dry-run`. Then run `node scripts/seed-demo.mjs`. Write down the keys the seed prints for the forklift and bus tickets.
 - Wait about a minute for Confluence indexing. Open the forklift ticket and check that the SOP card shows.
 - Check the repeat-failure alert on the forklift ticket. The seed has two past ASSET-402 tickets plus the open one, so the alert should read "ASSET-402 has 3 tickets in the last 90 days". Use the count the panel shows in the narration.
 - Create one throwaway ticket with no asset ID in its summary or description. The seed has no such ticket, and you need it for the Change shot.
 - Do a dry run of the sign-off on the throwaway ticket first. Each sign-off posts a new comment.
 - Run `claude mcp add --transport http fieldops https://mcp.atlassian.com/forge/<appId>`. In Claude Code, run `/mcp`, pick `fieldops`, and finish the sign-in.
-- Copy `SKILL.md` to `~/.claude/skills/fieldops-triage/SKILL.md`. Connect an Atlassian MCP server, or keep the bus ticket text ready to paste. The skill needs one of these to read the ticket.
+- Copy `SKILL.md` to `~/.claude/skills/fieldops-triage/SKILL.md`. No other MCP server is needed.
 - Keep tokens and `.env` files off screen. The seed never prints the API token.
 
 ## Shot list

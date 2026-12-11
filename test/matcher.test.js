@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  adfToText, buildAssetJql, buildSopCql, extractAssetId, htmlToText, inferAssetType, inferSymptom,
-  isValidIssueKey, normaliseAssetId, normaliseList, parseSop, rankSops, scoreSop, summariseHistory,
+  adfToText, buildAssetJql, buildSopCql, countHits, extractAssetId, htmlToText, inferAssetType, inferSymptom,
+  isProcedurePage, isValidIssueKey, keywords, normaliseAssetId, normaliseList, parseSop, rankSops, scoreSop,
+  sopQuery, summariseHistory,
 } from '../src/lib/matcher.js';
 
 describe('extractAssetId', () => {
@@ -63,6 +64,14 @@ describe('inferAssetType / inferSymptom', () => {
   it('uses the earliest keyword in the text', () => {
     expect(inferSymptom('Leak found, then grinding noise')).toBe('leak');
   });
+  it('accepts plain inflections but never matches inside a longer word', () => {
+    expect(inferSymptom('Forklift leaks oil')).toBe('leak');
+    expect(inferSymptom('Pump leaked overnight')).toBe('leak');
+    expect(inferAssetType('Two buses down')).toBe('bus');
+    expect(inferAssetType('Business review')).toBeNull();
+    expect(inferSymptom('Parts shortage')).toBeNull();
+    expect(countHits('the bus and the buses, not business', 'bus')).toBe(2);
+  });
   it('returns null on no match', () => {
     expect(inferAssetType('Something odd')).toBeNull();
     expect(inferSymptom(null)).toBeNull();
@@ -70,33 +79,79 @@ describe('inferAssetType / inferSymptom', () => {
 });
 
 describe('buildAssetJql', () => {
-  it('builds an exact-phrase text search', () => {
-    expect(buildAssetJql('asset-402')).toBe('text ~ "\\"ASSET-402\\"" ORDER BY created DESC');
+  it('searches summary and description only, as an exact phrase', () => {
+    expect(buildAssetJql('asset-402')).toBe('(summary ~ "\\"ASSET-402\\"" OR description ~ "\\"ASSET-402\\"") ORDER BY created DESC');
   });
   it('throws on unsafe input', () => {
     expect(() => buildAssetJql('x" OR 1=1')).toThrow('Invalid asset ID');
   });
 });
 
+describe('keywords / sopQuery', () => {
+  it('keeps significant words and drops tags, keys, numbers and filler', () => {
+    expect(keywords('Conveyor belt slipping at packing line 3 CNV-7 again, reported by operator')).toEqual(['conveyor', 'belt', 'slipping', 'packing', 'line']);
+    expect(keywords('UNIT-12 FLEET-9 12345')).toEqual([]);
+  });
+  it('uses the known tables for known types and symptoms, including canonical names', () => {
+    expect(sopQuery({ assetType: 'forklift', symptom: 'hydraulics' })).toEqual({
+      typeTerms: ['forklift', 'fork lift'], symptomTerms: ['hydraulics', 'hydraulic', 'mast drift'], contextTerms: [], keywordTerms: [], requireContext: false,
+    });
+    expect(sopQuery({ symptom: 'fault-code' }).symptomTerms).toEqual(['fault code', 'dtc']);
+    expect(sopQuery({ symptom: 'check engine light is on' }).symptomTerms).toEqual(['fault code', 'dtc']);
+  });
+  it('falls back to the caller\'s own words for unknown types and symptoms', () => {
+    expect(sopQuery({ assetType: 'Tower crane', symptom: 'cable fraying near hook' })).toEqual({
+      typeTerms: ['tower', 'crane'], symptomTerms: ['cable', 'fraying', 'hook'], contextTerms: [], keywordTerms: [], requireContext: false,
+    });
+  });
+  it('uses ticket text only when neither type nor symptom is known', () => {
+    expect(sopQuery({ text: 'Conveyor belt slipping' }).keywordTerms).toEqual(['conveyor', 'belt', 'slipping']);
+    expect(sopQuery({ assetType: 'pump', text: 'Conveyor belt slipping' }).keywordTerms).toEqual([]);
+  });
+  it('needs the whole phrase for no-start, never the bare word "start"', () => {
+    const terms = sopQuery({ symptom: 'no-start' }).symptomTerms;
+    expect(terms).toContain('no start');
+    expect(terms).not.toContain('start');
+    expect(sopQuery({ symptom: "won't start" }).symptomTerms).toEqual(terms);
+  });
+  it('treats "won\'t start", "won’t start" and "wont start" as the same on tickets and pages', () => {
+    for (const t of ["Forklift won't start", 'Forklift won’t start', 'Forklift wont start']) expect(inferSymptom(t)).toBe('no-start');
+    expect(countHits("forklift won't start troubleshooting", 'wont start')).toBe(1);
+    expect(countHits('two batteries and one battery', 'battery')).toBe(2);
+    expect(countHits('carrying, carried, carries', 'carry')).toBe(3);
+  });
+  it('keeps the ticket\'s other words as required context when only type or only symptom is known', () => {
+    expect(sopQuery({ assetType: 'truck', text: 'Truck TRUCK-55 transmission slipping' })).toMatchObject({ symptomTerms: [], contextTerms: ['transmission', 'slipping'] });
+    expect(sopQuery({ symptom: 'overheating', text: 'Crane CR-7 overheating on hot days' }).contextTerms).toEqual(['crane', 'days']);
+    expect(sopQuery({ assetType: 'bus', symptom: 'overheating', text: 'School bus overheating on hill' }).contextTerms).toEqual([]);
+  });
+  it('reduces plain plurals in free-text keywords', () => {
+    expect(keywords('Rollers and tracks worn, chassis fine')).toEqual(['roller', 'track', 'worn', 'chassis', 'fine']);
+    expect(keywords('Batteries flat, series wiring')).toEqual(['battery', 'flat', 'series', 'wiring']);
+  });
+  it('does not crash on prototype property names', () => {
+    for (const bad of ['constructor', '__proto__', 'toString']) {
+      expect(() => sopQuery({ assetType: bad, symptom: bad })).not.toThrow();
+    }
+  });
+});
+
 describe('buildSopCql', () => {
-  it('ORs the type and symptom terms', () => {
-    const cql = buildSopCql('Forklift', 'hydraulic leak');
-    expect(cql.startsWith('type = page AND (')).toBe(true);
+  it('restricts to procedure-like pages and ORs the terms', () => {
+    const cql = buildSopCql(sopQuery({ assetType: 'Forklift', symptom: 'hydraulic leak' }));
+    expect(cql.startsWith('type = page AND (label in ("sop", ')).toBe(true);
+    expect(cql).toContain('title ~ "procedure"');
     expect(cql).toContain('text ~ "forklift"');
     expect(cql).toContain('text ~ "hydraulics"');
   });
   it('strips quotes so input cannot break out of CQL', () => {
-    const cql = buildSopCql('pump" OR space = HR', '');
-    expect(cql).not.toMatch(/"[^"]*"[^"]*"\s*OR space/);
-    expect(cql.match(/"/g).length % 2).toBe(0);
-  });
-  it('does not crash on prototype property names', () => {
-    for (const bad of ['constructor', '__proto__', 'toString']) {
-      expect(() => buildSopCql(bad, 'leak')).not.toThrow();
-    }
+    const cql = buildSopCql(sopQuery({ assetType: 'pump" OR space = "HR', symptom: 'x") OR (title ~ "salary' }));
+    expect(cql).not.toMatch(/space\s*=/);
+    expect(cql).not.toMatch(/\)\s*OR\s*\(title ~ "salary/);
+    for (const m of cql.matchAll(/"([^"]*)"/g)) expect(m[1]).toMatch(/^[a-z0-9 -]+$/);
   });
   it('throws when there is nothing to search for', () => {
-    expect(() => buildSopCql('', '')).toThrow();
+    expect(() => buildSopCql(sopQuery({}))).toThrow();
   });
 });
 
@@ -108,24 +163,67 @@ const forkliftSop = {
 <h2>Procedure</h2><ol><li>Lower the forks fully</li><li>Inspect lift cylinder seals</li><li>Replace seal kit P/N HC-4471-K</li></ol>
 <p>Hydraulic oil Part Number: HO-AW32-5G</p>`,
 };
-const busSop = { id: '2', title: 'Bus no-start checklist', labels: ['sop'], body: '<ol><li>Check batteries</li></ol>' };
-const unrelated = { id: '3', title: 'Holiday rota', labels: [], body: '<p>Nothing here</p>' };
+const busSop = { id: '2', title: 'Bus no-start checklist', labels: ['sop'], body: '<ol><li>Check batteries, then crank. If the bus will not start, check fuses.</li></ol>' };
+const meetingNotes = { id: '3', title: 'Ops meeting notes', labels: [], body: '<ul><li>Forklift hydraulic leak discussed</li><li>Order pizza</li></ul>' };
+const forkliftBrakes = { id: '4', title: 'Forklift brake inspection procedure', labels: ['sop'], body: '<ol><li>Check the brake pedal travel on the forklift</li></ol>' };
+const conveyorSop = { id: '5', title: 'Conveyor belt tracking and slip procedure', labels: [], body: '<ol><li>Stop the conveyor</li><li>Check belt tension</li></ol>' };
 
 describe('SOP scoring and ranking', () => {
-  it('scores the matching page highest and drops zero scores', () => {
-    const ranked = rankSops([unrelated, busSop, forkliftSop], 'forklift', 'hydraulic leak');
-    expect(ranked[0].id).toBe('1');
-    expect(ranked.find((p) => p.id === '3')).toBeUndefined();
-    expect(scoreSop(forkliftSop, 'forklift', 'hydraulic leak')).toBeGreaterThan(scoreSop(busSop, 'forklift', 'hydraulic leak'));
+  const q = sopQuery({ assetType: 'forklift', symptom: 'hydraulic leak' });
+
+  it('offers the matching procedure first', () => {
+    const ranked = rankSops([meetingNotes, busSop, forkliftBrakes, forkliftSop], q);
+    expect(ranked.map((p) => p.id)).toEqual(['1']);
+  });
+  it('never offers a page that is not a procedure, however well it matches', () => {
+    expect(isProcedurePage(meetingNotes)).toBe(false);
+    expect(scoreSop(meetingNotes, q)).toBe(0);
+  });
+  it('never offers a procedure for a different asset type or a different symptom', () => {
+    expect(scoreSop(busSop, sopQuery({ assetType: 'forklift', symptom: 'no start' }))).toBe(0);
+    expect(scoreSop(forkliftBrakes, q)).toBe(0);
+    expect(scoreSop(forkliftBrakes, sopQuery({ assetType: 'forklift', symptom: 'brakes' }))).toBeGreaterThan(0);
+  });
+  it('with a known type but an unknown symptom, the procedure must mention the ticket\'s other words', () => {
+    const truckBrakes = { id: '6', title: 'Truck brake inspection SOP', labels: ['sop'], body: '<ol><li>Check truck brake pads</li></ol>' };
+    expect(scoreSop(truckBrakes, sopQuery({ assetType: 'truck', text: 'Truck transmission slipping' }))).toBe(0);
+    expect(scoreSop(truckBrakes, sopQuery({ assetType: 'truck', text: 'Truck pads worn' }))).toBeGreaterThan(0);
+    expect(scoreSop(truckBrakes, sopQuery({ assetType: 'truck' }))).toBeGreaterThan(0); // caller asked for the type only
+  });
+  it('a ticket that names only the equipment gets no procedure: any pick would be a guess', () => {
+    expect(scoreSop(forkliftSop, sopQuery({ assetType: 'forklift', text: 'Forklift ASSET-3 not working' }))).toBe(0);
+    expect(scoreSop(busSop, sopQuery({ symptom: 'no-start', text: "UNIT-9 won't start" }))).toBe(0);
+  });
+  it('finds the right procedure across apostrophes and plurals', () => {
+    const wont = { id: '9', title: "Forklift won't start troubleshooting", labels: [], body: '<ol><li>Check the battery</li></ol>' };
+    expect(scoreSop(wont, sopQuery({ assetType: 'forklift', symptom: 'no-start', text: "Forklift ASSET-5 won't start" }))).toBeGreaterThan(0);
+    const battery = { id: '10', title: 'Forklift battery replacement procedure', labels: [], body: '<ol><li>Disconnect</li></ol>' };
+    expect(scoreSop(battery, sopQuery({ assetType: 'forklift', text: 'Forklift ASSET-3 batteries not charging' }))).toBeGreaterThan(0);
+  });
+  it('with a known symptom but an unknown type, the same rule applies', () => {
+    const busCooling = { id: '7', title: 'SOP: School bus cooling system overheating', labels: ['sop'], body: '<p>Check engine coolant</p>' };
+    expect(scoreSop(busCooling, sopQuery({ symptom: 'overheating', text: 'Crane CR-7 overheating on hot days' }))).toBe(0);
+    expect(scoreSop(busCooling, sopQuery({ symptom: 'overheating', text: 'Engine overheating on hill' }))).toBeGreaterThan(0);
+  });
+  it('a no-start ticket is never answered with a procedure that merely says "start"', () => {
+    const leak = { id: '8', title: 'Forklift hydraulic leak repair procedure', labels: ['sop'], body: '<ol><li>Start the pump and find the leak on the forklift</li></ol>' };
+    expect(scoreSop(leak, sopQuery({ assetType: 'forklift', symptom: 'no-start', text: "Forklift won't start" }))).toBe(0);
+  });
+  it('matches on symptom alone when the asset type is unknown', () => {
+    expect(rankSops([busSop, forkliftSop], sopQuery({ symptom: "won't start" })).map((p) => p.id)).toEqual(['2']);
+  });
+  it('matches unknown industries on the ticket\'s own words, needing a title hit or two words', () => {
+    expect(rankSops([forkliftSop, conveyorSop], sopQuery({ text: 'Conveyor belt slipping at packing line' })).map((p) => p.id)).toEqual(['5']);
+    expect(scoreSop(forkliftSop, sopQuery({ text: 'Printer needs gloves' }))).toBe(0);
   });
   it('is stable: equal scores order by title then id', () => {
     const a = { id: 'b', title: 'Pump SOP', body: '' };
     const b = { id: 'a', title: 'Pump SOP', body: '' };
     const c = { id: 'c', title: 'Another pump SOP', body: '' };
-    expect(rankSops([a, b, c], 'pump', '').map((p) => p.id)).toEqual(['c', 'a', 'b']);
+    expect(rankSops([a, b, c], sopQuery({ assetType: 'pump' })).map((p) => p.id)).toEqual(['c', 'a', 'b']);
   });
   it('respects the limit', () => {
-    expect(rankSops([forkliftSop, busSop], 'forklift bus', 'no start', 1)).toHaveLength(1);
+    expect(rankSops([forkliftSop, forkliftBrakes], sopQuery({ assetType: 'forklift' }), 1)).toHaveLength(1);
   });
 });
 

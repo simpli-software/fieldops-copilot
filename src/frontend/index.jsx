@@ -201,9 +201,8 @@ function App() {
       setCtx(c);
       if (c.error) return;
       setAssetId(c.assetId);
-      setSop(c.assetType || c.symptom
-        ? await call('findRepairSop', { assetType: c.assetType ?? '', symptom: c.symptom ?? '' })
-        : { matches: [] });
+      // Type and symptom when recognised; otherwise the service searches on the summary's own words.
+      setSop(await call('findRepairSop', { assetType: c.assetType ?? '', symptom: c.symptom ?? '', text: c.summary ?? '' }));
     })();
   }, []);
 
