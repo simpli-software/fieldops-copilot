@@ -2,7 +2,7 @@
 // rankAssets is pure. createFleetApi runs as the signed-in user only (Jira enforces what they can
 // see), reads settings and nothing else from storage, and returns tags, counts, flags, the latest
 // ticket's key and date, and the time-between-failures text. Never ticket text.
-import { adfToText, describeMtbf, extractAssetIds, meanDaysBetween, PROJECT_KEY_RE } from './matcher.js';
+import { adfToText, describeTicketInterval, extractAssetIds, meanDaysBetween, PROJECT_KEY_RE } from './matcher.js';
 import { loadConfig } from './config.js';
 import { issueList, json, JSON_HEADERS } from './http.js';
 import { InputError } from './service.js';
@@ -41,7 +41,7 @@ export function rankAssets(issues, nowMs, { prefixes, windowDays, threshold, tru
       latestKey: latest.key,
       latestCreated: latest.created,
       latestMs: latest.createdMs,
-      mtbfText: truncated ? null : describeMtbf(meanDaysBetween(tickets.map((t) => t.created)), tickets.length),
+      ticketIntervalText: truncated ? null : describeTicketInterval(meanDaysBetween(tickets.map((t) => t.created)), tickets.length),
     };
   });
   rows.sort((a, b) => b.ticketsInWindow - a.ticketsInWindow || b.latestMs - a.latestMs || a.assetId.localeCompare(b.assetId));

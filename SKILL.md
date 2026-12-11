@@ -30,7 +30,7 @@ No other MCP server is needed.
 | Tool | Inputs | Returns |
 |---|---|---|
 | `triage-ticket` | `issueKey` | `issue`, `asset` (id, type, symptom), `history`, `procedure`, `otherProcedures` |
-| `get-asset-history` | `assetId` (e.g. ASSET-402), optional `issueKey` | past tickets, `failuresInWindow`, `repeatFailure`, `lastTechnicianNote`, `mtbfText`, `partsLastTime` (parts, date, issue key; may be from a later ticket) |
+| `get-asset-history` | `assetId` (e.g. ASSET-402), optional `issueKey` | past tickets, `failuresInWindow`, `repeatFailure`, `lastTechnicianNote`, `ticketIntervalText`, `partsLastTime` (parts, date, issue key; may be from a later ticket) |
 | `find-repair-sop` | `assetType`, `symptom` | ranked Confluence procedure `matches`, each with `safety`, `steps`, `parts`, `url` |
 | `log-diagnostic-signoff` | `issueKey`, `technician`, `completedSteps`, `partsNeeded` | `ok`, `commentId`, `signedAt`, `labelsAdded` (with `labelsNote` if false) |
 
@@ -48,7 +48,7 @@ look like `ABC-123`, ask for it.
    and call `get-asset-history` with it.
 3. **History.** If `history.repeatFailure` is true, lead with a clear warning: this asset has
    had `failuresInWindow` tickets in `windowDays` days, so look for root cause. Quote
-   `lastTechnicianNote` with its author and issue key. If `mtbfText` is set, add it as one line.
+   `lastTechnicianNote` with its author and issue key. If `ticketIntervalText` is set, add it as one line.
    If `partsLastTime` is set, say which parts were requested, the date and the issue key,
    as a record, not a recommendation. It can be from a later ticket, so do not call it the last time.
 4. **Procedure.** If `procedure` is null, the ticket's wording matched no procedure. Ask the

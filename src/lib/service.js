@@ -10,7 +10,7 @@
 //   or writing data. Checks fail closed: if one cannot be made, nothing is returned or written.
 
 import {
-  adfToText, buildAssetJql, buildSopCql, describeMtbf, extractAssetId, extractAssetIds, inferAssetType, inferSymptom,
+  adfToText, buildAssetJql, buildSopCql, describeTicketInterval, extractAssetId, extractAssetIds, inferAssetType, inferSymptom,
   isValidIssueKey, meanDaysBetween, normaliseAssetId, normaliseList, parseSop, PROJECT_KEY_RE, rankSops, sopQuery, summariseHistory,
 } from './matcher.js';
 import { loadConfig } from './config.js';
@@ -166,8 +166,8 @@ export function createService({ requestJira, requestConfluence, route, storage, 
       assetId: id,
       ...summariseHistory(issues, now(), { currentKey, windowDays: repeatWindowDays, threshold: repeatThreshold }),
       truncated,
-      mtbfDays: mean === null ? null : Math.round(mean * 10) / 10,
-      mtbfText: describeMtbf(mean, dated),
+      ticketIntervalDays: mean === null ? null : Math.round(mean * 10) / 10,
+      ticketIntervalText: describeTicketInterval(mean, dated),
       partsLastTime: await partsUsedLastTime(id, issues, currentKey),
     };
   }

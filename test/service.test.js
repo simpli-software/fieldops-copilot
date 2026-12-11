@@ -844,34 +844,34 @@ describe('parts used last time', () => {
   });
 });
 
-describe('time between failures in the history', () => {
+describe('time between tickets in the history', () => {
   const hit = (id, created) => ({ id: String(id), key: `FLEET-${id}`, fields: { summary: 's', status: { name: 'Done' }, created } });
   it('is the mean gap across the visible tickets, with a plain sentence', async () => {
     const { svc } = make({ requestJira: vi.fn(async () => ok({ issues: [hit(3, '2026-12-01T00:00:00Z'), hit(1, '2026-11-01T00:00:00Z'), hit(2, '2026-11-11T00:00:00Z')] })) });
     const h = await svc.getAssetHistory({ assetId: 'ASSET-402' });
-    expect(h).toMatchObject({ mtbfDays: 15, mtbfText: 'about 15 days between failures (from 3 tickets)' });
+    expect(h).toMatchObject({ ticketIntervalDays: 15, ticketIntervalText: 'about 15 days between tickets (from 3 tickets)' });
   });
 
   it('gives no figure when the list was cut off, because it would describe only the newest tickets', async () => {
     const issues = Array.from({ length: 50 }, (_, i) => hit(i + 1, `2026-11-${String((i % 28) + 1).padStart(2, '0')}T00:00:00Z`));
     const { svc } = make({ requestJira: vi.fn(async () => ok({ issues })) });
-    expect(await svc.getAssetHistory({ assetId: 'ASSET-402' })).toMatchObject({ truncated: true, mtbfDays: null, mtbfText: null });
+    expect(await svc.getAssetHistory({ assetId: 'ASSET-402' })).toMatchObject({ truncated: true, ticketIntervalDays: null, ticketIntervalText: null });
   });
 
   it('says how many tickets the figure is based on', async () => {
     const { svc } = make({ requestJira: vi.fn(async () => ok({ issues: [hit(1, '2026-11-01T00:00:00Z'), hit(2, '2026-11-11T00:00:00Z')] })) });
-    expect((await svc.getAssetHistory({ assetId: 'ASSET-402' })).mtbfText).toBe('about 10 days between failures (from 2 tickets)');
+    expect((await svc.getAssetHistory({ assetId: 'ASSET-402' })).ticketIntervalText).toBe('about 10 days between tickets (from 2 tickets)');
   });
 
   it('gives no figure for one ticket', async () => {
     const { svc } = make({ requestJira: vi.fn(async () => ok({ issues: [hit(1, '2026-11-01T00:00:00Z')] })) });
-    expect(await svc.getAssetHistory({ assetId: 'ASSET-402' })).toMatchObject({ mtbfDays: null, mtbfText: null });
+    expect(await svc.getAssetHistory({ assetId: 'ASSET-402' })).toMatchObject({ ticketIntervalDays: null, ticketIntervalText: null });
   });
 
   it('as the app, ignores tickets the caller cannot browse', async () => {
     const search = [hit(1, '2026-11-01T00:00:00Z'), hit(2, '2026-11-11T00:00:00Z'), hit(3, '2026-01-01T00:00:00Z')];
     const { svc } = make({ requestJira: jiraSite({ search, browse: ['1', '2'] }), actor: { accountId: CALLER } });
-    expect((await svc.getAssetHistory({ assetId: 'ASSET-402' })).mtbfDays).toBe(10);
+    expect((await svc.getAssetHistory({ assetId: 'ASSET-402' })).ticketIntervalDays).toBe(10);
   });
 });
 

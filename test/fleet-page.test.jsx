@@ -14,8 +14,8 @@ vi.mock('@forge/react', () => {
   return { default: { render: (el) => { rendered = el; } }, ...Object.fromEntries(names.map((n) => [n, stub(n)])) };
 });
 
-const asset = (o) => ({ assetId: 'ASSET-402', ticketsInWindow: 3, repeatFailure: true, latestKey: 'FLEET-9', latestCreated: '2026-12-01T09:00:00.000Z', mtbfText: 'about 20 days between failures (from 3 tickets)', ...o });
-const data = (o = {}) => ({ projectKey: 'FLEET', windowDays: 90, threshold: 2, ticketsScanned: 4, truncated: false, totalAssets: 2, assetsCapped: false, assets: [asset(), asset({ assetId: 'UNIT-12', ticketsInWindow: 1, repeatFailure: false, latestKey: 'FLEET-4', mtbfText: null })], ...o });
+const asset = (o) => ({ assetId: 'ASSET-402', ticketsInWindow: 3, repeatFailure: true, latestKey: 'FLEET-9', latestCreated: '2026-12-01T09:00:00.000Z', ticketIntervalText: 'about 20 days between tickets (from 3 tickets)', ...o });
+const data = (o = {}) => ({ projectKey: 'FLEET', windowDays: 90, threshold: 2, ticketsScanned: 4, truncated: false, totalAssets: 2, assetsCapped: false, assets: [asset(), asset({ assetId: 'UNIT-12', ticketsInWindow: 1, repeatFailure: false, latestKey: 'FLEET-4', ticketIntervalText: null })], ...o });
 
 const flush = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
 const flat = (n) => (n == null ? [] : typeof n === 'string' ? [n] : [n.props?.title, n.props?.caption, ...(n.children ?? []).flatMap(flat)].filter(Boolean));
@@ -51,18 +51,18 @@ describe('fleet health page', () => {
     expect(invoke).toHaveBeenCalledWith('getFleet', undefined);
   });
 
-  it('shows the ranked table: tag, count, flag, latest ticket link and date, time between failures', async () => {
+  it('shows the ranked table: tag, count, flag, latest ticket link and date, time between tickets', async () => {
     const root = await mount(data());
     const rows = table(root).props.rows;
     expect(rows.map((r) => r.key)).toEqual(['ASSET-402', 'UNIT-12']);
-    expect(table(root).props.head.cells.map((c) => c.content)).toEqual(['Asset', 'Tickets in window', 'Repeat failure', 'Latest ticket', 'Time between failures']);
+    expect(table(root).props.head.cells.map((c) => c.content)).toEqual(['Asset', 'Tickets in window', 'Repeat failure', 'Latest ticket', 'Time between tickets']);
     const first = JSON.stringify(rows[0].cells, (k, v) => (k === '_owner' ? undefined : v));
     expect(first).toContain('ASSET-402');
     expect(first).toContain('"3"');
     expect(first).toContain('Repeat failure');
     expect(first).toContain('/browse/FLEET-9');
     expect(first).toContain('2026-12-01');
-    expect(first).toContain('about 20 days between failures');
+    expect(first).toContain('about 20 days between tickets');
     expect(JSON.stringify(rows[1].cells, (k, v) => (k === '_owner' ? undefined : v))).not.toContain('Repeat failure');
     expect(JSON.stringify(rows[1].cells, (k, v) => (k === '_owner' ? undefined : v))).toContain('Not enough data');
     expect(text(root)).not.toContain('Showing');

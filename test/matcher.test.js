@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  adfToText, buildAssetJql, buildSopCql, countHits, describeMtbf, extractAssetId, extractAssetIds, htmlToText, inferAssetType, inferSymptom,
+  adfToText, buildAssetJql, buildSopCql, countHits, describeTicketInterval, extractAssetId, extractAssetIds, htmlToText, inferAssetType, inferSymptom,
   isProcedurePage, isValidIssueKey, keywords, meanDaysBetween, normaliseAssetId, normaliseList, parseSop, rankSops, scoreSop,
   sopQuery, summariseHistory,
 } from '../src/lib/matcher.js';
@@ -385,20 +385,20 @@ describe('settings passed as arguments', () => {
   });
 });
 
-describe('meanDaysBetween and describeMtbf', () => {
+describe('meanDaysBetween and describeTicketInterval', () => {
   const day = (n) => `2026-11-${String(n).padStart(2, '0')}T08:00:00Z`;
   it('needs two tickets', () => {
     expect(meanDaysBetween([])).toBeNull();
     expect(meanDaysBetween([day(1)])).toBeNull();
     expect(meanDaysBetween(undefined)).toBeNull();
-    expect(describeMtbf(null)).toBeNull();
-    expect(describeMtbf(NaN)).toBeNull();
-    expect(describeMtbf(Infinity)).toBeNull();
-    expect(describeMtbf(-Infinity)).toBeNull();
+    expect(describeTicketInterval(null)).toBeNull();
+    expect(describeTicketInterval(NaN)).toBeNull();
+    expect(describeTicketInterval(Infinity)).toBeNull();
+    expect(describeTicketInterval(-Infinity)).toBeNull();
   });
   it('is the mean gap between neighbours: two tickets', () => {
     expect(meanDaysBetween([day(1), day(11)])).toBe(10);
-    expect(describeMtbf(10)).toBe('about 10 days between failures');
+    expect(describeTicketInterval(10)).toBe('about 10 days between tickets');
   });
   it('does not depend on the order of the input', () => {
     expect(meanDaysBetween([day(21), day(1), day(11)])).toBe(10);
@@ -411,18 +411,18 @@ describe('meanDaysBetween and describeMtbf', () => {
   it('same-day tickets give no division by zero and never "0 days"', () => {
     const same = meanDaysBetween(['2026-11-01T08:00:00Z', '2026-11-01T08:00:00Z']);
     expect(same).toBe(0);
-    expect(describeMtbf(same)).toBe('less than a day between failures');
-    expect(describeMtbf(meanDaysBetween(['2026-11-01T08:00:00Z', '2026-11-01T20:00:00Z']))).toBe('less than a day between failures');
+    expect(describeTicketInterval(same)).toBe('less than a day between tickets');
+    expect(describeTicketInterval(meanDaysBetween(['2026-11-01T08:00:00Z', '2026-11-01T20:00:00Z']))).toBe('less than a day between tickets');
   });
   it('says how many tickets the figure is based on', () => {
-    expect(describeMtbf(10, 3)).toBe('about 10 days between failures (from 3 tickets)');
-    expect(describeMtbf(1, 2)).toBe('about 1 day between failures (from 2 tickets)');
-    expect(describeMtbf(0.2, 2)).toBe('less than a day between failures (from 2 tickets)');
-    expect(describeMtbf(10, 0)).toBe('about 10 days between failures');
+    expect(describeTicketInterval(10, 3)).toBe('about 10 days between tickets (from 3 tickets)');
+    expect(describeTicketInterval(1, 2)).toBe('about 1 day between tickets (from 2 tickets)');
+    expect(describeTicketInterval(0.2, 2)).toBe('less than a day between tickets (from 2 tickets)');
+    expect(describeTicketInterval(10, 0)).toBe('about 10 days between tickets');
   });
   it('uses the singular for one day and rounds', () => {
-    expect(describeMtbf(1)).toBe('about 1 day between failures');
-    expect(describeMtbf(1.4)).toBe('about 1 day between failures');
-    expect(describeMtbf(2.6)).toBe('about 3 days between failures');
+    expect(describeTicketInterval(1)).toBe('about 1 day between tickets');
+    expect(describeTicketInterval(1.4)).toBe('about 1 day between tickets');
+    expect(describeTicketInterval(2.6)).toBe('about 3 days between tickets');
   });
 });

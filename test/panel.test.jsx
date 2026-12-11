@@ -153,16 +153,16 @@ describe('sign-off consequences in the panel', () => {
   const EMPTY = { assetType: 'forklift', symptom: 'hydraulics', cql: 'x', matches: [], nextStep: NEXT };
   const type = (root, name, value) => act(async () => byType(root, 'Textfield').find((t) => t.props.name === name).props.onChange({ target: { value } }));
 
-  it('shows the time between failures and the parts requested on the source ticket as plain text with its key', async () => {
+  it('shows the time between tickets and the parts requested on the source ticket as plain text with its key', async () => {
     fakeResolver({
       getAssetHistory: ({ assetId }) => ({
         assetId, failuresInWindow: 1, windowDays: 90, totalTickets: 2, repeatFailure: false, tickets: [], lastTechnicianNote: null,
-        mtbfText: 'about 12 days between failures',
+        ticketIntervalText: 'about 12 days between tickets',
         partsLastTime: { parts: ['HC-4471-K', '<b>seal</b>'], signedAt: '2026-11-20T09:00:00.000Z', issueKey: 'FLEET-7' },
       }),
     });
     const out = texts(await mount());
-    expect(out).toContain('about 12 days between failures');
+    expect(out).toContain('about 12 days between tickets');
     expect(out).toContain('Parts requested on ","FLEET-7');
     expect(out).not.toContain('last time');
     expect(out).toContain('2026-11-20');
@@ -170,10 +170,10 @@ describe('sign-off consequences in the panel', () => {
   });
 
   it('shows neither line when the history has no figure and no visible parts', async () => {
-    fakeResolver({ getAssetHistory: ({ assetId }) => ({ assetId, failuresInWindow: 1, windowDays: 90, totalTickets: 1, repeatFailure: false, tickets: [], lastTechnicianNote: null, mtbfText: null, partsLastTime: null }) });
+    fakeResolver({ getAssetHistory: ({ assetId }) => ({ assetId, failuresInWindow: 1, windowDays: 90, totalTickets: 1, repeatFailure: false, tickets: [], lastTechnicianNote: null, ticketIntervalText: null, partsLastTime: null }) });
     const out = texts(await mount());
     expect(out).not.toContain('Parts requested on');
-    expect(out).not.toContain('between failures');
+    expect(out).not.toContain('between tickets');
   });
 
   it('offers a search box with a next step when nothing matched, and searches with the two fields', async () => {

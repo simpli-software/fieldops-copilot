@@ -80,7 +80,7 @@ function HistoryCard({ history }) {
                 {history.failuresInWindow} ticket{history.failuresInWindow === 1 ? '' : 's'} in the last {history.windowDays} days, {history.totalTickets}{history.truncated ? '+' : ''} in total.
               </Text>
             )}
-            {history.mtbfText && <Text>This asset: {history.mtbfText}.</Text>}
+            {history.ticketIntervalText && <Text>This asset: {history.ticketIntervalText}.</Text>}
             {history.partsLastTime && (
               <Text>
                 <Strong>Parts requested on {history.partsLastTime.issueKey}</Strong> ({fmtDate(history.partsLastTime.signedAt)}): {history.partsLastTime.parts.join(', ')}
