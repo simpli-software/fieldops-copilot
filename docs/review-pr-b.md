@@ -16,6 +16,9 @@ How each finding from the review of the "Load demo data" button was resolved.
 | The JQL and CQL actually sent were not asserted | Tests check the quoting of key and title and the label clause | `test/seed.test.js` |
 | The settings resolver for `seedDemo` was not tested to go through `safely()` | Test: an input error comes back as `{ error }` | `test/seed.test.js` |
 | A failing search call was untested | Tests: HTTP 500 on either search fails the item with no create call | `test/seed.test.js` |
+| A stored ticket key or page id confirmed by GET was trusted without checking what it points at | The ticket must be in the chosen project; the page must be of type page, in the chosen space (`space` added to the expand) and current. A mismatch drops the entry and falls through to search, never writing to that item | `src/lib/seed.js`, `test/seed.test.js` (ticket in another project; page not a page, in another space, trashed: no comment or label call) |
+| The 404 test did not prove the stored entry was dropped | A new test makes the create calls fail after the item vanished and asserts both stored records are empty, for tickets and pages | `test/seed.test.js` |
+| A page the app created but could not record or label is reported `untouched` on every later run | No new machinery. The `untouched` message (result and settings page) now says: if this page came from an earlier demo load, add the label `fieldops-demo` to it and run again. Limit recorded | `src/lib/seed.js`, `src/frontend/admin.jsx`, `test/admin-page.test.jsx`, `docs/DECISIONS.md` |
 
 ## Needs a real site
 

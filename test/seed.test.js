@@ -19,7 +19,7 @@ function site({ admin = true, types = [{ id: '10001', name: 'Task', subtask: fal
   const calls = [];
   const sent = []; // { kind, path, body }
   const store = new Map();
-  const fieldsOf = (i) => ({ summary: i.summary, comment: { comments: i.comments.map((t) => ({ body: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: t }] }] } })) } });
+  const fieldsOf = (i) => ({ summary: i.summary, project: { key: i.project }, comment: { comments: i.comments.map((t) => ({ body: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: t }] }] } })) } });
   const requestJira = vi.fn(async (path, init) => {
     const body = init?.body ? JSON.parse(init.body) : null;
     const kind = path.includes('mypermissions') ? 'perm' : path.includes('createmeta') ? 'meta' : path.includes('search/jql') ? 'search' : path.endsWith('/comment') ? 'comment' : /issue\/[^/]+\?/.test(path) ? 'iget' : 'create';
@@ -33,7 +33,8 @@ function site({ admin = true, types = [{ id: '10001', name: 'Task', subtask: fal
       const m = /summary ~ "\\"(.*)\\""/.exec(body.jql);
       if (jiraSearch) return res(jiraSearch(m[1]));
       if (lag) return res({ issues: [] });
-      return res({ issues: issues.filter((i) => i.summary === m[1]).map((i) => ({ key: i.key, fields: fieldsOf(i) })) });
+      const proj = /project = "([^"]*)"/.exec(body.jql)[1];
+      return res({ issues: issues.filter((i) => i.summary === m[1] && i.project === proj).map((i) => ({ key: i.key, fields: fieldsOf(i) })) });
     }
     if (kind === 'iget') {
       const key = decodeURIComponent(/issue\/([^/?]+)/.exec(path)[1]);
@@ -42,7 +43,7 @@ function site({ admin = true, types = [{ id: '10001', name: 'Task', subtask: fal
     }
     if (kind === 'create') {
       const f = body.fields;
-      const issue = { key: `FLEET-${issues.length + 1}`, summary: f.summary, labels: f.labels, issuetype: f.issuetype, comments: [] };
+      const issue = { key: `FLEET-${issues.length + 1}`, project: f.project.key, summary: f.summary, labels: f.labels, issuetype: f.issuetype, comments: [] };
       issues.push(issue);
       return res({ key: issue.key });
     }
@@ -59,13 +60,14 @@ function site({ admin = true, types = [{ id: '10001', name: 'Task', subtask: fal
     if (kind === 'pget') {
       const id = /content\/(\d+)\?/.exec(path)[1];
       const page = pages.find((p) => p.id === id);
-      return page ? res({ id, status: 'current', _links: { webui: `/spaces/OPS/pages/${id}/x` }, metadata: { labels: { results: page.labels.map((name) => ({ name })) } } }) : res({}, 404);
+      return page ? res({ id, type: page.type ?? 'page', status: page.status ?? 'current', space: { key: page.space ?? 'OPS' }, _links: { webui: `/spaces/OPS/pages/${id}/x` }, metadata: { labels: { results: page.labels.map((name) => ({ name })) } } }) : res({}, 404);
     }
     if (kind === 'psearch') {
       const t = /title%20%3D%20%22(.*?)%22/.exec(path)?.[1];
       if (pageSearch) return res(pageSearch(decodeURIComponent(t)));
       if (lag) return res({ results: [] });
-      const found = pages.filter((p) => encodeURIComponent(p.title).replace(/%20/g, '%20') === t || p.title === decodeURIComponent(t ?? ''));
+      const sp = /space%20%3D%20%22(.*?)%22/.exec(path)?.[1];
+      const found = pages.filter((p) => (p.space ?? 'OPS') === sp && (p.type ?? 'page') === 'page' && (p.status ?? 'current') === 'current' && (encodeURIComponent(p.title).replace(/%20/g, '%20') === t || p.title === decodeURIComponent(t ?? '')));
       return res({ results: found.map((p) => ({ id: p.id, _links: { webui: `/spaces/OPS/pages/${p.id}/x` }, metadata: { labels: { results: p.labels.map((name) => ({ name })) } } })) });
     }
     if (kind === 'pcreate') {
@@ -330,6 +332,50 @@ describe('seedDemo record in app storage (search lag)', () => {
     expect(s.calls.filter(([, k]) => k === 'iget')).toHaveLength(4);
     expect(s.calls.filter(([, k]) => k === 'pget')).toHaveLength(2);
     expect(Object.values(s.store.get(KEYS[0])).sort()).toEqual(['FLEET-1', 'FLEET-2', 'FLEET-3', 'FLEET-4']);
+  });
+
+  it('a 404 drops the stored entry for tickets and pages (proved by creates that fail afterwards)', async () => {
+    let broken = false;
+    const s = site({ fail: (k) => broken && (k === 'create' || k === 'pcreate') });
+    await s.api.seedDemo(GOOD);
+    s.issues.length = 0;
+    s.pages.length = 0;
+    broken = true;
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const r = await s.api.seedDemo(GOOD);
+    log.mockRestore();
+    expect(r.failed).toBe(6);
+    expect(s.store.get(KEYS[0])).toEqual({});
+    expect(s.store.get(KEYS[1])).toEqual({});
+  });
+
+  it('a stored ticket key that is now in another project is dropped and never written to', async () => {
+    const s = site();
+    await s.api.seedDemo(GOOD);
+    s.issues[0].project = 'OTHER';
+    s.issues[0].comments = [];
+    s.sent.length = 0;
+    const r = await s.api.seedDemo(GOOD);
+    expect(s.sent.filter((c) => c.path.includes('FLEET-1/'))).toEqual([]);
+    expect(r.items[0]).toMatchObject({ status: 'created', key: 'FLEET-5' });
+    expect(s.issues[0].comments).toEqual([]);
+    expect(s.store.get(KEYS[0])['past-1']).toBe('FLEET-5');
+  });
+
+  it.each([
+    ['not a page', { type: 'blogpost' }],
+    ['in another space', { space: 'OTHER' }],
+    ['not current', { status: 'trashed' }],
+  ])('a stored page id that is %s is dropped and never written to', async (_name, change) => {
+    const s = site();
+    await s.api.seedDemo(GOOD);
+    Object.assign(s.pages[0], change, { labels: [] });
+    s.sent.length = 0;
+    const r = await s.api.seedDemo(GOOD);
+    expect(s.sent.filter((c) => c.path.includes('/100') && c.kind !== 'pget')).toEqual([]);
+    expect(s.pages[0].labels).toEqual([]);
+    expect(r.items.filter((i) => i.kind === 'page')[0]).toMatchObject({ status: 'created' });
+    expect(s.store.get(KEYS[1])['page-0']).toBe('102');
   });
 
   it('a gone record that search can still find is completed from search, not created twice', async () => {

@@ -17,7 +17,7 @@ import { InputError } from './service.js';
 
 const PROJECT_KEY_RE = /^[A-Z][A-Z0-9_]{1,254}$/;
 const PAGE_ID_RE = /^\d{1,18}$/;
-const LEFT_ALONE = 'A page with this title already exists in this space and was not created by FieldOps Copilot. It was left unchanged.';
+const LEFT_ALONE = 'A page with this title already exists in this space and was not created by FieldOps Copilot. It was left unchanged. If this page came from an earlier demo load, add the label fieldops-demo to it and run again.';
 const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/json' };
 
 // Status only: never echo response bodies, they can hold customer data.
@@ -100,9 +100,11 @@ export function createSeeder({ requestJira, requestConfluence, route, storage })
     let existing = null;
     const stored = record.get(t.ref);
     if (stored) {
-      const res = await requestJira(route`/rest/api/3/issue/${stored}?fields=summary,comment`);
-      if (res.status === 404) await record.drop(t.ref);
-      else existing = { key: stored, fields: (await body(res, 'Ticket lookup'))?.fields };
+      const res = await requestJira(route`/rest/api/3/issue/${stored}?fields=summary,comment,project`);
+      const found = res.status === 404 ? null : await body(res, 'Ticket lookup');
+      // A stored key that now points into another project is not the app's ticket: drop it, never write to it.
+      if (found?.fields?.project?.key === projectKey) existing = { key: stored, fields: found.fields };
+      else await record.drop(t.ref);
     }
     if (!existing) {
       const found = await body(
@@ -172,9 +174,11 @@ export function createSeeder({ requestJira, requestConfluence, route, storage })
     let existing = null;
     const stored = record.get(slot);
     if (stored) {
-      const res = await requestConfluence(route`/wiki/rest/api/content/${stored}?expand=metadata.labels`);
+      const res = await requestConfluence(route`/wiki/rest/api/content/${stored}?expand=metadata.labels,space`);
       const page = res.status === 404 ? null : await body(res, 'Page lookup');
-      if (!page || (page.status !== undefined && page.status !== 'current')) await record.drop(slot);
+      // Current, a page, in this space: anything else is not the app's page (never written to).
+      const ours = page && page.type === 'page' && page.space?.key === spaceKey && page.status === 'current';
+      if (!ours) await record.drop(slot);
       else existing = { ...page, id: stored };
     }
     if (!existing) {

@@ -113,7 +113,7 @@ describe('settings page', () => {
 
     it('shows a page the app left unchanged with its own label and message', async () => {
       const seedDemo = vi.fn(() => ({
-        items: [{ kind: 'page', ref: 'SOP: A', title: 'SOP: A', status: 'untouched', reason: 'A page with this title already exists in this space and was not created by FieldOps Copilot. It was left unchanged.' }],
+        items: [{ kind: 'page', ref: 'SOP: A', title: 'SOP: A', status: 'untouched', reason: 'A page with this title already exists in this space and was not created by FieldOps Copilot. It was left unchanged. If this page came from an earlier demo load, add the label fieldops-demo to it and run again.' }],
         failed: 0,
         demoTickets: { forklift: null, bus: null },
       }));
@@ -123,6 +123,7 @@ describe('settings page', () => {
       await flush();
       expect(text(root)).toContain('Left unchanged');
       expect(text(root)).toContain('was left unchanged');
+      expect(text(root)).toContain('add the label fieldops-demo to it and run again');
       expect(text(root)).toContain('except for a page that already existed');
       expect(text(root)).not.toContain('Demo data is ready.');
     });

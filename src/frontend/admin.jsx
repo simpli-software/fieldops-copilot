@@ -101,7 +101,7 @@ function DemoData() {
               {result.failed > 0
                 ? `${result.failed} item${result.failed === 1 ? '' : 's'} could not be created. Click Load demo data again to finish.`
                 : result.items.some((i) => i.status === 'untouched')
-                  ? 'Demo data is ready, except for a page that already existed and was left unchanged.'
+                  ? 'Demo data is ready, except for a page that already existed and was left unchanged. If it came from an earlier demo load, add the label fieldops-demo to it and run again.'
                   : 'Demo data is ready.'}
               {result.demoTickets.forklift ? ` Open the forklift ticket ${result.demoTickets.forklift} to see the panel.` : ''}
             </Text>
