@@ -9,6 +9,7 @@ const makeSvc = () => ({
   getChecklist: vi.fn(async () => ({ checked: {} })),
   setChecklistItem: vi.fn(async () => ({ ok: true })),
   logDiagnosticSignoff: vi.fn(async (a) => a),
+  getShiftHandover: vi.fn(async (a) => a),
 });
 let userSvc;
 let appSvc;
@@ -246,5 +247,82 @@ describe('manual procedure search', () => {
     await callResolver('findRepairSop', { assetType: 'forklift', symptom: 'hydraulic leak' });
     expect(userSvc.findRepairSop).toHaveBeenCalledWith({ assetType: 'forklift', symptom: 'hydraulic leak', text: undefined });
     expect(serviceAsAppFor).not.toHaveBeenCalled();
+  });
+});
+
+describe('shift-handover project key', () => {
+  const inChat = (jira, extra = {}) => ({ context: { jira }, ...extra });
+  const NO_KEY = { error: 'No project key given and no project or issue is open. Give a project key such as FLEET.' };
+
+  it('passes an explicit key and sinceHours to the user service, and never touches app mode', async () => {
+    await actions.shiftHandover({ projectKey: 'FLEET', sinceHours: 8 }, caller);
+    expect(userSvc.getShiftHandover).toHaveBeenCalledWith({ projectKey: 'FLEET', sinceHours: 8 });
+    expect(serviceAsAppFor).not.toHaveBeenCalled();
+  });
+
+  it('lets an explicit key win over the chat context', async () => {
+    await actions.shiftHandover(inChat({ projectKey: 'OPS', issueKey: 'HR-3' }, { projectKey: 'FLEET' }), caller);
+    expect(userSvc.getShiftHandover).toHaveBeenCalledWith({ projectKey: 'FLEET', sinceHours: undefined });
+  });
+
+  it('uses the project open in the chat, then the project of the open issue', async () => {
+    await actions.shiftHandover(inChat({ projectKey: 'OPS', issueKey: 'HR-3' }), caller);
+    expect(userSvc.getShiftHandover).toHaveBeenLastCalledWith(expect.objectContaining({ projectKey: 'OPS' }));
+    for (const empty of [undefined, null, '']) {
+      await actions.shiftHandover(inChat({ issueKey: 'FLEET_2-12', projectKey: empty }, { projectKey: empty }), caller);
+      expect(userSvc.getShiftHandover).toHaveBeenLastCalledWith(expect.objectContaining({ projectKey: 'FLEET_2' }));
+    }
+  });
+
+  it('gives the clear error when nothing names a project', async () => {
+    for (const payload of [undefined, {}, { projectKey: '' }, inChat({}), inChat({ projectKey: null, issueKey: '' }), { context: null }]) {
+      await expect(actions.shiftHandover(payload, caller)).resolves.toEqual(NO_KEY);
+    }
+    expect(userSvc.getShiftHandover).not.toHaveBeenCalled();
+  });
+
+  it('checks the format before any call, whichever way the key arrives, and does not replace a bad explicit key', async () => {
+    const bad = 'FLEET" OR project = "HR';
+    const want = { error: 'Invalid project key' };
+    for (const v of ['fleet', bad, 'F', 'A'.repeat(11), 42, { a: 1 }, ['FLEET'], { toString: () => 'FLEET' }]) {
+      await expect(actions.shiftHandover({ projectKey: v }, caller)).resolves.toEqual(want);
+      await expect(actions.shiftHandover(inChat({ projectKey: v }), caller)).resolves.toEqual(want);
+    }
+    await expect(actions.shiftHandover(inChat({ projectKey: 'OPS' }, { projectKey: bad }), caller)).resolves.toEqual(want);
+    for (const issueKey of ['not a key', `ABC-1" OR project = "X`, 'fleet-1', `${'A'.repeat(20)}-1`, 7]) {
+      await expect(actions.shiftHandover(inChat({ issueKey }), caller)).resolves.toEqual(want);
+    }
+    expect(userSvc.getShiftHandover).not.toHaveBeenCalled();
+  });
+
+  it('ignores a key or issue that only comes through a prototype property', async () => {
+    const viaProto = (obj) => Object.create(obj);
+    for (const payload of [viaProto({ projectKey: 'FLEET' }), { context: { jira: viaProto({ projectKey: 'FLEET', issueKey: 'FLEET-1' }) } }, { context: viaProto({ jira: { projectKey: 'FLEET' } }) }]) {
+      await expect(actions.shiftHandover(payload, caller)).resolves.toEqual(NO_KEY);
+    }
+    const proto = viaProto({ sinceHours: 8 });
+    proto.projectKey = 'FLEET';
+    await actions.shiftHandover(proto, caller);
+    expect(userSvc.getShiftHandover).toHaveBeenCalledWith({ projectKey: 'FLEET', sinceHours: undefined });
+  });
+
+  it('falls back to app mode for the caller only on a consent failure, and refuses without a caller', async () => {
+    userSvc.getShiftHandover.mockRejectedValue(needsAuth());
+    await actions.shiftHandover({ projectKey: 'FLEET' }, caller);
+    expect(serviceAsAppFor).toHaveBeenCalledWith('acc-2');
+    expect(appSvc.getShiftHandover).toHaveBeenCalledWith({ projectKey: 'FLEET', sinceHours: undefined });
+    serviceAsAppFor.mockClear();
+    for (const context of [undefined, {}, { principal: {} }]) {
+      await expect(actions.shiftHandover({ projectKey: 'FLEET' }, context)).resolves.toEqual({ error: 'This tool needs a signed-in Atlassian user' });
+    }
+    expect(serviceAsAppFor).not.toHaveBeenCalled();
+  });
+
+  it('shows the uniform not-found message and, for an app-mode permission failure, how to grant access', async () => {
+    userSvc.getShiftHandover.mockRejectedValue(new InputError('Project not found, or you do not have permission to view it'));
+    await expect(actions.shiftHandover({ projectKey: 'FLEET' }, caller)).resolves.toEqual({ error: 'Project not found, or you do not have permission to view it' });
+    userSvc.getShiftHandover.mockRejectedValue(needsAuth());
+    appSvc.getShiftHandover.mockRejectedValue(Object.assign(new Error('Permission check failed with HTTP 403'), { status: 403 }));
+    expect((await actions.shiftHandover({ projectKey: 'FLEET' }, caller)).error).toMatch(/Open the Old Hand panel on any Jira issue once/);
   });
 });

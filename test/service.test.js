@@ -907,3 +907,196 @@ describe('no procedure found', () => {
     expect(r.nextStep).toBeUndefined();
   });
 });
+
+describe('getShiftHandover', () => {
+  const NO_PROJECT = 'Project not found, or you do not have permission to view it';
+  const hit = (id, o = {}) => ({
+    id: String(id), key: o.key ?? `FLEET-${id}`,
+    fields: { project: { key: o.project ?? 'FLEET' }, summary: o.summary ?? 'Something broke', description: o.description ?? null, status: { name: 'To Do' }, assignee: null, created: o.created ?? '2026-12-08T09:00:00Z', resolutiondate: o.resolved ?? null, labels: [] },
+  });
+  const demo = [
+    hit(1, { summary: 'ASSET-402 forklift mast drift', created: '2026-11-01T09:00:00Z', resolved: '2026-11-02T09:00:00Z' }),
+    hit(3, { summary: 'Forklift ASSET-402 hydraulic leak', created: '2026-12-07T09:00:00Z' }),
+    hit(4, { summary: 'School bus UNIT-12 overheating', created: '2026-12-09T09:00:00Z' }),
+  ];
+  // Search answers by the JQL: open tickets, or the repeat window. Permission check as in jiraSite.
+  function site({ open = demo.filter((h) => !h.fields.resolutiondate), window = demo, browse = null, openReply, windowReply, openStatus, permStatus } = {}) {
+    return vi.fn(async (path, init) => {
+      if (path.startsWith('/rest/api/3/permissions/check')) {
+        if (permStatus) return fail(permStatus);
+        const body = JSON.parse(init.body);
+        return ok({ projectPermissions: body.projectPermissions.map((pp) => ({ permission: pp.permissions[0], issues: pp.issues.filter((id) => browse === null || browse.includes(String(id))) })) });
+      }
+      if (path === '/rest/api/3/search/jql') {
+        const { jql } = JSON.parse(init.body);
+        if (jql.includes('statusCategory != Done')) return openStatus ? fail(openStatus) : ok(openReply ?? { issues: open });
+        return ok(windowReply ?? { issues: window });
+      }
+      throw new Error(`unexpected ${path}`);
+    });
+  }
+  const signoff = (parts) => [{ signedAt: '2026-12-09T20:00:00Z', partsNeeded: parts, sopTitle: 'SOP: PROCEDURE-SECRET' }];
+  const searchCalls = (requestJira) => requestJira.mock.calls.filter(([p]) => p === '/rest/api/3/search/jql').map(([, init]) => JSON.parse(init.body));
+
+  it('user mode: makes exactly the two searches, as written, and no permission check', async () => {
+    const requestJira = site();
+    const { svc } = make({ requestJira });
+    await svc.getShiftHandover({ projectKey: 'FLEET' });
+    expect(searchCalls(requestJira)).toEqual([
+      { jql: 'project = "FLEET" AND statusCategory != Done ORDER BY created DESC', fields: ['summary', 'description', 'status', 'created', 'resolutiondate', 'labels', 'assignee', 'project'], maxResults: 100 },
+      { jql: 'project = "FLEET" AND created >= "-90d" ORDER BY created DESC', fields: ['summary', 'description', 'status', 'created', 'resolutiondate', 'labels', 'assignee', 'project'], maxResults: 100 },
+    ]);
+    expect(requestJira.mock.calls.some(([p]) => p.startsWith('/rest/api/3/permissions'))).toBe(false);
+  });
+
+  it('gives the demo project: three tickets (two open here), repeat failure on ASSET-402, a first thing to do', async () => {
+    const { svc } = make({ requestJira: site() });
+    const r = await svc.getShiftHandover({ projectKey: 'FLEET' });
+    expect(r.inFlight.items.map((i) => i.key)).toEqual(['FLEET-3', 'FLEET-4']);
+    expect(r.repeatFailures.items).toEqual([{ assetId: 'ASSET-402', ticketsInWindow: 2, openKeys: ['FLEET-3'], openKeysMore: 0 }]);
+    expect(r.firstThing.key).toBe('FLEET-3');
+  });
+
+  it('uses the repeat window from settings', async () => {
+    const requestJira = site();
+    const { svc, storage } = make({ requestJira });
+    await storage.set('config', { repeatWindowDays: 30 });
+    await svc.getShiftHandover({ projectKey: 'FLEET' });
+    expect(searchCalls(requestJira)[1].jql).toBe('project = "FLEET" AND created >= "-30d" ORDER BY created DESC');
+  });
+
+  it('refuses a project key that fails the format check before any call, including a quote injection', async () => {
+    const requestJira = site();
+    const { svc, storage } = make({ requestJira });
+    const get = vi.spyOn(storage, 'get');
+    for (const bad of ['fleet', 'F', 'FLEET" OR project = "HR', 'FLEET"', 'A'.repeat(11), '', undefined, null, 5, ['FLEET'], { toString: () => 'FLEET' }, 'FLEET\n']) {
+      await expect(svc.getShiftHandover({ projectKey: bad })).rejects.toThrow('Invalid project key');
+    }
+    expect(requestJira).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it('passes sinceHours through the limits', async () => {
+    const { svc } = make({ requestJira: site({ open: [hit(9, { created: '2026-12-10T05:00:00Z' })], window: [hit(9, { created: '2026-12-10T05:00:00Z' })] }) });
+    expect((await svc.getShiftHandover({ projectKey: 'FLEET', sinceHours: 8 })).sinceLastShift.items).toHaveLength(1);
+    expect((await svc.getShiftHandover({ projectKey: 'FLEET', sinceHours: 6 })).sinceLastShift.items).toHaveLength(0);
+    expect((await svc.getShiftHandover({ projectKey: 'FLEET' })).sinceHours).toBe(12);
+    expect((await svc.getShiftHandover({ projectKey: 'FLEET', sinceHours: 500 })).sinceHours).toBe(12);
+  });
+
+  it('reads nothing but sign-offs for listed tickets, and writes nothing', async () => {
+    const requestJira = site();
+    const { svc, storage } = make({ requestJira });
+    storage._m.set('signoffs:4', signoff(['HC-1']));
+    storage._m.set('signoffs:999', signoff(['OTHER-PROJECT-PART']));
+    const set = vi.spyOn(storage, 'set');
+    const del = vi.spyOn(storage, 'delete');
+    const get = vi.spyOn(storage, 'get');
+    const r = await svc.getShiftHandover({ projectKey: 'FLEET' });
+    expect(r.waitingOnParts.items).toEqual([{ key: 'FLEET-4', parts: ['HC-1'], signedAt: '2026-12-09T20:00:00.000Z' }]);
+    expect(JSON.stringify(r)).not.toMatch(/OTHER-PROJECT-PART|PROCEDURE-SECRET/);
+    expect(get.mock.calls.map((c) => c[0]).filter((k) => k.startsWith('signoffs:')).sort()).toEqual(['signoffs:3', 'signoffs:4']);
+    expect(set).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
+    expect(requestJira.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'POST' && JSON.parse(init.body).jql)).toBe(true);
+  });
+
+  it('drops a hit from another project', async () => {
+    const { svc } = make({ requestJira: site({ open: [...demo.slice(1), hit(77, { key: 'HR-77', project: 'HR', summary: 'HR-SECRET' })] }) });
+    const r = await svc.getShiftHandover({ projectKey: 'FLEET' });
+    expect(JSON.stringify(r)).not.toMatch(/HR-77|HR-SECRET/);
+  });
+
+  describe('as the app', () => {
+    it('every list holds only issues the caller can browse, from one permission check', async () => {
+      const requestJira = site({ browse: ['3', '1'] });
+      const { svc, storage } = make({ requestJira, actor: { accountId: CALLER } });
+      storage._m.set('signoffs:4', signoff(['HIDDEN-PART']));
+      const get = vi.spyOn(storage, 'get');
+      const r = await svc.getShiftHandover({ projectKey: 'FLEET' });
+      const checks = requestJira.mock.calls.filter(([p]) => p.startsWith('/rest/api/3/permissions/check'));
+      expect(checks).toHaveLength(1);
+      expect(JSON.parse(checks[0][1].body)).toMatchObject({ accountId: CALLER, projectPermissions: [{ permissions: ['BROWSE_PROJECTS'], issues: [3, 4, 1] }] });
+      expect(r.inFlight.items.map((i) => i.key)).toEqual(['FLEET-3']);
+      expect(JSON.stringify(r)).not.toMatch(/FLEET-4|UNIT-12|HIDDEN-PART/);
+      expect(r.repeatFailures.items[0]).toMatchObject({ ticketsInWindow: 2, openKeys: ['FLEET-3'] });
+      expect(get.mock.calls.map((c) => c[0])).not.toContain('signoffs:4');
+    });
+
+    it('returns nothing when the permission check fails', async () => {
+      const { svc } = make({ requestJira: site({ permStatus: 403 }), actor: { accountId: CALLER } });
+      await expect(svc.getShiftHandover({ projectKey: 'FLEET' })).rejects.toThrow('Permission check failed with HTTP 403');
+    });
+
+    it('gives a caller who can browse nothing the same message as a project that does not exist, with no counts', async () => {
+      const denied = make({ requestJira: site({ browse: [] }), actor: { accountId: CALLER } });
+      const missing = make({ requestJira: site({ openStatus: 400 }), actor: { accountId: CALLER } });
+      const a = await denied.svc.getShiftHandover({ projectKey: 'FLEET' }).catch((e) => e);
+      const b = await missing.svc.getShiftHandover({ projectKey: 'NOPE' }).catch((e) => e);
+      expect(a).toBeInstanceOf(InputError);
+      expect(b).toBeInstanceOf(InputError);
+      expect(a.message).toBe(NO_PROJECT);
+      expect(b.message).toBe(NO_PROJECT);
+    });
+  });
+
+  describe('access and failure', () => {
+    it('answers a project Jira will not search (400, 403, 404) like one that does not exist', async () => {
+      for (const status of [400, 403, 404]) {
+        const { svc } = make({ requestJira: site({ openStatus: status }) });
+        const err = await svc.getShiftHandover({ projectKey: 'SECRET' }).catch((e) => e);
+        expect(err).toBeInstanceOf(InputError);
+        expect(err.message).toBe(NO_PROJECT);
+        expect(JSON.stringify(err)).not.toMatch(/\d/);
+      }
+    });
+
+    it('a search error is an error, not an empty handover', async () => {
+      for (const status of [401, 429, 500, 503]) {
+        const { svc } = make({ requestJira: site({ openStatus: status }) });
+        await expect(svc.getShiftHandover({ projectKey: 'FLEET' })).rejects.toThrow(`Jira search failed with HTTP ${status}`);
+      }
+      const second = vi.fn(async (path, init) => (JSON.parse(init.body).jql.includes('statusCategory') ? ok({ issues: [] }) : fail(500)));
+      await expect(make({ requestJira: second }).svc.getShiftHandover({ projectKey: 'FLEET' })).rejects.toThrow('Jira search failed with HTTP 500');
+    });
+
+    it('a malformed 200 reply is a failed read, on either search, never an empty handover', async () => {
+      for (const reply of [{}, { issues: null }, { issues: {} }, { issues: 'x' }, 42]) {
+        await expect(make({ requestJira: site({ openReply: reply }) }).svc.getShiftHandover({ projectKey: 'FLEET' })).rejects.toThrow('Jira search failed with HTTP 502');
+        await expect(make({ requestJira: site({ windowReply: reply }) }).svc.getShiftHandover({ projectKey: 'FLEET' })).rejects.toThrow('Jira search failed with HTTP 502');
+      }
+    });
+
+    it('an item without id, key or fields is a failed read, not a skipped row', async () => {
+      const good = demo[1];
+      for (const bad of [{ key: 'FLEET-9', fields: good.fields }, { id: '9', fields: good.fields }, { id: '9', key: 'FLEET-9' }, { id: '9', key: 'x y', fields: good.fields }, null]) {
+        await expect(make({ requestJira: site({ open: [good, bad] }) }).svc.getShiftHandover({ projectKey: 'FLEET' })).rejects.toThrow('Jira search failed with HTTP 502');
+        await expect(make({ requestJira: site({ window: [good, bad] }) }).svc.getShiftHandover({ projectKey: 'FLEET' })).rejects.toThrow('Jira search failed with HTTP 502');
+      }
+    });
+
+    it('a real empty answer to both searches is the normal empty-project text', async () => {
+      const { svc } = make({ requestJira: site({ open: [], window: [] }) });
+      const r = await svc.getShiftHandover({ projectKey: 'FLEET' });
+      expect(r.empty).toBe(true);
+      expect(r.text).toMatch(/No open tickets were found in FLEET/);
+    });
+
+    it('a storage error marks sign-offs "could not be read" and never "none"', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { svc, storage } = make({ requestJira: site() });
+      storage._m.set('signoffs:4', signoff(['HC-1']));
+      const real = storage.get;
+      storage.get = async (k) => {
+        if (k === 'signoffs:3') throw Object.assign(new Error('secret storage detail'), { name: 'StorageError' });
+        return real(k);
+      };
+      const r = await svc.getShiftHandover({ projectKey: 'FLEET' });
+      expect(r.waitingOnParts).toEqual({ title: 'Waiting on parts', error: 'could not be read' });
+      expect(r.inFlight.items.map((i) => i.signedOff)).toEqual(['not checked', 'yes']);
+      expect(r.firstThing.key).toBe('FLEET-3');
+      expect(JSON.stringify(log.mock.calls)).not.toMatch(/secret storage detail/);
+      log.mockRestore();
+    });
+  });
+});

@@ -11,15 +11,18 @@
 
 import {
   adfToText, buildAssetJql, buildSopCql, describeMtbf, extractAssetId, extractAssetIds, inferAssetType, inferSymptom,
-  isValidIssueKey, meanDaysBetween, normaliseAssetId, normaliseList, parseSop, rankSops, sopQuery, summariseHistory,
+  isValidIssueKey, meanDaysBetween, normaliseAssetId, normaliseList, parseSop, PROJECT_KEY_RE, rankSops, sopQuery, summariseHistory,
 } from './matcher.js';
 import { loadConfig } from './config.js';
-import { HttpError, json, JSON_HEADERS } from './http.js';
+import { buildHandover, normaliseIssue, normaliseSinceHours, NO_PROJECT, signoffTargets } from './handover.js';
+import { HttpError, json, JSON_HEADERS, list } from './http.js';
 import { buildSignoffAdf, buildSignoffRecord, INTERNAL_COMMENT_PROPERTIES } from './signoff.js';
 
 const MAX_SIGNOFFS_KEPT = 20;
 const TECH_MAX = 100;
 const SEARCH_MAX = 50;
+const HANDOVER_SEARCH_MAX = 100;
+const HANDOVER_FIELDS = ['summary', 'description', 'status', 'created', 'resolutiondate', 'labels', 'assignee', 'project'];
 const SOP_RESULTS = 3;
 const SOP_CANDIDATES_CHECKED = 10;
 const MAX_ASSET_SIGNOFFS_KEPT = 10;
@@ -414,5 +417,67 @@ export function createService({ requestJira, requestConfluence, route, storage, 
     }
   }
 
-  return { getIssueContext, getAssetHistory, findRepairSop, triageTicket, getChecklist, setChecklistItem, logDiagnosticSignoff };
+  /**
+   * Shift handover for one project (read-only; nothing is stored). Two searches as the caller; as
+   * the app, every hit goes through the per-caller browse check first. Sign-off records are read
+   * only for issues that survive that list, and the live key is always the one shown. A search
+   * error is an error. A project the caller cannot see answers like one that does not exist.
+   */
+  async function getShiftHandover({ projectKey, sinceHours }) {
+    if (typeof projectKey !== 'string' || !PROJECT_KEY_RE.test(projectKey)) throw new InputError('Invalid project key');
+    const { assetPrefixes, repeatWindowDays, repeatThreshold } = await getConfig();
+    const nowMs = now();
+    const search = async (jql) => {
+      const data = await json(
+        await requestJira(route`/rest/api/3/search/jql`, {
+          method: 'POST',
+          headers: JSON_HEADERS,
+          body: JSON.stringify({ jql, fields: HANDOVER_FIELDS, maxResults: HANDOVER_SEARCH_MAX }),
+        }),
+        'Jira search',
+      );
+      const raw = list(data, 'issues', 'Jira search');
+      return { raw, truncated: Boolean(data.nextPageToken) || raw.length >= HANDOVER_SEARCH_MAX };
+    };
+    let open;
+    try {
+      open = await search(`project = "${projectKey}" AND statusCategory != Done ORDER BY created DESC`);
+    } catch (err) {
+      if (err instanceof HttpError && [400, 403, 404].includes(err.status)) throw new InputError(NO_PROJECT);
+      throw err;
+    }
+    const window = await search(`project = "${projectKey}" AND created >= "-${repeatWindowDays}d" ORDER BY created DESC`);
+
+    const usable = (list) => list.raw.map((r) => normaliseIssue(r, projectKey, assetPrefixes)).filter(Boolean);
+    let lists = { open: usable(open), window: usable(window) };
+    if (actor) {
+      const ids = [...new Set([...lists.open, ...lists.window].map((i) => i.id))];
+      const allowed = await allowedIssueIds(['BROWSE_PROJECTS'], ids);
+      lists = { open: lists.open.filter((i) => allowed.has(i.id)), window: lists.window.filter((i) => allowed.has(i.id)) };
+      // The app has no project-level answer to give for this caller: nothing visible reads as not found.
+      if (lists.open.length + lists.window.length === 0) throw new InputError(NO_PROJECT);
+    }
+
+    const signoffs = new Map();
+    await Promise.all(signoffTargets(lists.open).map(async (id) => {
+      try {
+        signoffs.set(id, { ok: true, value: await storage.get(`signoffs:${id}`) });
+      } catch (err) {
+        signoffs.set(id, { ok: false });
+        console.error(`Old Hand handover sign-off not read: ${err?.name ?? 'Error'}`);
+      }
+    }));
+
+    return buildHandover({
+      projectKey,
+      nowMs,
+      sinceHours: normaliseSinceHours(sinceHours),
+      config: { repeatWindowDays, repeatThreshold },
+      open: { issues: lists.open, truncated: open.truncated },
+      window: { issues: lists.window, truncated: window.truncated },
+      signoffs,
+    });
+  }
+
+  return { getIssueContext, getAssetHistory, findRepairSop, triageTicket, getChecklist, setChecklistItem, logDiagnosticSignoff, getShiftHandover };
 }

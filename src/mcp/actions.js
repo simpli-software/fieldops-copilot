@@ -9,7 +9,7 @@
 import { invokerAccountId, serviceAsAppFor, serviceAsUser } from '../lib/forge.js';
 import { isConsentError, safely } from '../lib/errors.js';
 import { InputError } from '../lib/service.js';
-import { isValidIssueKey } from '../lib/matcher.js';
+import { isValidIssueKey, PROJECT_KEY_RE } from '../lib/matcher.js';
 
 const GRANT_ACCESS =
   'Old Hand cannot act for you from this client yet. Open the Old Hand panel on any Jira issue once, allow access, then try again.';
@@ -56,7 +56,31 @@ function triageIssueKey(payload) {
   return key;
 }
 
-export const triageTicket = (payload, context) => run(context, (svc) => svc.triageTicket({ issueKey: triageIssueKey(payload) }));
+// Which project to read, never an identity. Same order as triageIssueKey: an explicit projectKey
+// wins (an empty one counts as not given), then the project open in the Rovo chat
+// (payload.context.jira.projectKey), then the project of the issue open there. Whatever is chosen
+// goes through the format check before any call, and through the same access enforcement in run().
+function handoverProjectKey(payload) {
+  const jira = own(own(payload, 'context'), 'jira');
+  const given = (v) => v !== undefined && v !== null && v !== '';
+  let key = own(payload, 'projectKey');
+  if (!given(key)) key = own(jira, 'projectKey');
+  if (!given(key)) {
+    const issueKey = own(jira, 'issueKey');
+    if (given(issueKey)) {
+      if (!isValidIssueKey(issueKey)) throw new InputError('Invalid project key');
+      key = issueKey.slice(0, issueKey.lastIndexOf('-'));
+    }
+  }
+  if (!given(key)) throw new InputError('No project key given and no project or issue is open. Give a project key such as FLEET.');
+  if (typeof key !== 'string' || !PROJECT_KEY_RE.test(key)) throw new InputError('Invalid project key');
+  return key;
+}
+
+export const shiftHandover = (payload, context) =>
+  run(context, (svc) => svc.getShiftHandover({ projectKey: handoverProjectKey(payload), sinceHours: own(payload, 'sinceHours') }));
+
+export const triageTicket =(payload, context) => run(context, (svc) => svc.triageTicket({ issueKey: triageIssueKey(payload) }));
 
 export const getAssetHistory = (payload, context) =>
   run(context, (svc) => svc.getAssetHistory({ assetId: payload?.assetId, currentKey: payload?.issueKey ?? null }));
