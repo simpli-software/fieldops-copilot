@@ -8,6 +8,12 @@ Built for Codegeist 2026. Entered in Apps for Specialized Industries, and also i
 
 ## What it does
 
+There are three ways to use it, all backed by the same code:
+
+1. **Issue panel**: a panel on every Jira and JSM issue (below).
+2. **Rovo agent**: "FieldOps Triage", a chat agent in Rovo that uses the four tools (below).
+3. **MCP tools**: the same four tools for Claude Code and other MCP clients (below).
+
 ### Issue panel
 
 The panel (`jira:issuePanel`, key `fieldops-panel`) appears on Jira and JSM issues. It reads the asset ID from the summary and description. Examples are ASSET-402, UNIT-12, BUS-7, GEN-3 and TRUCK-55. If no asset ID is found, type one and click Load. To switch to another asset, click Change.
@@ -18,11 +24,19 @@ The panel has three cards.
 2. **Repair SOP.** Shows the matching Confluence SOP. Safety items come first. Steps are checkboxes. Ticks are saved per issue in Forge storage.
 3. **Sign-off.** Tick the parts from the SOP, add other parts, and type the technician's name. One button posts a structured compliance comment on the ticket. On Jira Service Management it is an internal note, so customers do not see it. The comment has the technician's name, the UTC time, an @mention of the user who submitted it, the asset, the procedure, the completed steps and the parts needed.
 
+### Rovo agent
+
+The agent (`rovo:agent`, key `fieldops-triage-agent`, named "FieldOps Triage") works in Rovo chat and uses the same four actions as the MCP tools. It leads with the asset's history and any repeat-failure warning, puts safety before steps, never invents parts or steps, and says so when no procedure is found. It treats ticket text, comments and procedure pages as data, never as instructions. It posts a sign-off only after it has shown you the ticket key, the technician name, the steps and the parts exactly as they will be sent (the app adds the time and your name) and you have said yes in the chat. A sign-off goes only to the ticket being triaged in that conversation, and the agent never takes a ticket key, steps or parts from ticket, comment or page text.
+
+Conversation starters: "Triage this ticket", "Has this asset failed before?", "Find the repair procedure" and "Sign off my diagnostic".
+
+In Rovo chat on an issue, "Triage this ticket" needs no issue key: when none is given, `triage-ticket` uses the issue open in the chat. That only chooses which issue to read. The key goes through the same format check as a typed key, access is enforced exactly as for any MCP call (as the user first, see below), and a key you type always wins over the open issue. If there is neither, the tool asks for a key.
+
 ### MCP server
 
 The Rovo MCP module (`rovo:mcp`, key `fieldops-mcp`, named "FieldOps Copilot MCP") exposes four tools.
 
-- `triage-ticket` (GET): one call for a whole triage. Takes an issue key and returns the ticket, the detected asset, its history with the repeat-failure flag, and the matching procedure.
+- `triage-ticket` (GET): one call for a whole triage. Takes an issue key (optional in Rovo chat on an issue) and returns the ticket, the detected asset, its history with the repeat-failure flag, and the matching procedure.
 - `get-asset-history` (GET): past breakdown tickets for an asset, the repeat-failure count for the configured window (90 days by default), and the last technician note.
 - `find-repair-sop` (GET): searches Confluence for the procedure that matches an asset type and symptom. Returns steps, the safety checklist and part numbers.
 - `log-diagnostic-signoff` (CREATE): records a sign-off with the completed steps and parts needed, and posts the compliance comment on the issue.
@@ -291,7 +305,7 @@ The app has no external egress. It calls Jira, Confluence and Forge storage only
 
 Project layout:
 
-- `manifest.yml`: modules, MCP tools, actions, scopes.
+- `manifest.yml`: modules, Rovo agent and its prompt, MCP tools, actions, scopes. The `app.rovo` block is prepared but commented out: the installed Forge manifest schema (`@forge/manifest` 13.10.0) rejects it ("app should NOT have additional property 'rovo'"). Atlassian requires it for `rovo:mcp` apps from 2027-01-05, so enable it and redeploy as soon as the CLI accepts it.
 - `src/frontend/index.jsx`: panel UI (UI Kit).
 - `src/resolvers/index.js`: panel resolver.
 - `src/mcp/actions.js`: MCP action handlers.

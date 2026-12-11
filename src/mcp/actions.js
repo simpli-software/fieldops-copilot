@@ -9,6 +9,7 @@
 import { invokerAccountId, serviceAsAppFor, serviceAsUser } from '../lib/forge.js';
 import { isConsentError, safely } from '../lib/errors.js';
 import { InputError } from '../lib/service.js';
+import { isValidIssueKey } from '../lib/matcher.js';
 
 const GRANT_ACCESS =
   'FieldOps Copilot cannot act for you from this client yet. Open the FieldOps Copilot panel on any Jira issue once, allow access, then try again.';
@@ -38,7 +39,24 @@ function run(context, fn) {
   }, { rethrowConsent: false });
 }
 
-export const triageTicket = (payload, context) => run(context, (svc) => svc.triageTicket({ issueKey: payload?.issueKey }));
+// The issue key is a choice of which issue to read, never an identity: an explicit input wins, and
+// otherwise the issue open in the Rovo chat (payload.context.jira.issueKey) is used. An empty explicit key
+// counts as not given. Either way it goes
+// through the same key check and the same access enforcement in run().
+// Only own properties count: a key that arrives through a prototype is not a supplied key.
+const own = (obj, name) => (obj !== null && typeof obj === 'object' && Object.hasOwn(obj, name) ? obj[name] : undefined);
+
+function triageIssueKey(payload) {
+  const explicit = own(payload, 'issueKey');
+  const key = explicit === undefined || explicit === null || explicit === '' ? own(own(own(payload, 'context'), 'jira'), 'issueKey') : explicit;
+  if (key === undefined || key === null || key === '') {
+    throw new InputError('No issue key given and no issue is open. Give an issue key such as FLEET-12.');
+  }
+  if (!isValidIssueKey(key)) throw new InputError('Invalid issue key');
+  return key;
+}
+
+export const triageTicket = (payload, context) => run(context, (svc) => svc.triageTicket({ issueKey: triageIssueKey(payload) }));
 
 export const getAssetHistory = (payload, context) =>
   run(context, (svc) => svc.getAssetHistory({ assetId: payload?.assetId, currentKey: payload?.issueKey ?? null }));
