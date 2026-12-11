@@ -344,3 +344,92 @@ describe('buildSignoffAdf', () => {
     expect(s).toContain('via MCP');
   });
 });
+
+describe('settings', () => {
+  const craneIssue = { 'FLEET-9': { id: '9', key: 'FLEET-9', fields: { summary: 'Crane CR-7 cable fraying', description: null } } };
+  const withConfig = (config) => {
+    const m = make({ requestJira: jiraSite({ issues: craneIssue }) });
+    if (config) m.storage._m.set('config', config);
+    return m;
+  };
+  const apps = { 'panel (as the user)': {}, 'MCP (as the app)': { actor: { accountId: CALLER } } };
+
+  for (const [mode, extra] of Object.entries(apps)) {
+    it(`${mode}: detects CR-7 after the CR prefix is added`, async () => {
+      const m = make({ requestJira: jiraSite({ issues: craneIssue, browse: ['9'] }), ...extra });
+      expect((await m.svc.getIssueContext('FLEET-9')).assetId).toBeNull();
+      m.storage._m.set('config', { assetPrefixes: ['ASSET', 'CR'] });
+      const fresh = make({ requestJira: jiraSite({ issues: craneIssue, browse: ['9'] }), storage: m.storage, ...extra });
+      expect((await fresh.svc.getIssueContext('FLEET-9')).assetId).toBe('CR-7');
+    });
+
+    it(`${mode}: triage finds CR-7 and its history, and a removed prefix stops matching`, async () => {
+      const storage = memoryStorage();
+      storage._m.set('config', { assetPrefixes: ['CR'] });
+      const requestJira = jiraSite({ issues: craneIssue, search: [], browse: ['9'] });
+      const t = await make({ requestJira, requestConfluence: vi.fn(async () => ok({ results: [] })), storage, ...extra }).svc.triageTicket({ issueKey: 'FLEET-9' });
+      expect(t.asset.id).toBe('CR-7');
+      expect(t.history).toMatchObject({ assetId: 'CR-7', totalTickets: 0 });
+      const search = requestJira.mock.calls.find(([p]) => p === '/rest/api/3/search/jql');
+      expect(JSON.parse(search[1].body).jql).toContain('CR-7');
+
+      storage._m.set('config', { assetPrefixes: ['ASSET'] });
+      const gone = await make({ requestJira: jiraSite({ issues: craneIssue, browse: ['9'] }), requestConfluence: vi.fn(async () => ok({ results: [] })), storage, ...extra }).svc.triageTicket({ issueKey: 'FLEET-9' });
+      expect(gone.asset.id).toBeNull();
+      expect(gone.history).toBeNull();
+    });
+  }
+
+  it('with nothing stored, today\'s prefixes apply', async () => {
+    const { svc } = withConfig(null);
+    expect((await svc.getIssueContext('FLEET-9')).assetId).toBeNull();
+    const m = make({ requestJira: vi.fn().mockResolvedValue(ok({ fields: { summary: 'Bus UNIT-12 overheating', description: null } })) });
+    expect((await m.svc.getIssueContext('FLEET-9')).assetId).toBe('UNIT-12');
+  });
+
+  it('reads settings once per invocation', async () => {
+    const m = make({ requestJira: jiraSite({ issues: craneIssue }), requestConfluence: vi.fn(async () => ok({ results: [] })) });
+    const get = vi.spyOn(m.storage, 'get');
+    await m.svc.triageTicket({ issueKey: 'FLEET-9' });
+    expect(get.mock.calls.filter(([k]) => k === 'config')).toHaveLength(1);
+  });
+
+  it('the search CQL carries the configured labels and space key, injection-safe', async () => {
+    const storage = memoryStorage();
+    storage._m.set('config', { procedureLabels: ['howto'], procedureSpaceKey: 'OPS" OR space = "HR' });
+    const { svc, requestConfluence } = make({ storage });
+    requestConfluence.mockResolvedValue(ok({ results: [] }));
+    await svc.findRepairSop({ assetType: 'forklift', symptom: 'hydraulic leak' });
+    const cql = decodeURIComponent(requestConfluence.mock.calls[0][0]);
+    // an invalid stored space key is ignored (default: every space), never put in the query
+    expect(cql).not.toContain('space =');
+    expect(cql).toContain('label in ("howto")');
+
+    storage._m.set('config', { procedureSpaceKey: 'OPS' });
+    const ok2 = make({ storage });
+    ok2.requestConfluence.mockResolvedValue(ok({ results: [] }));
+    await ok2.svc.findRepairSop({ assetType: 'forklift', symptom: 'hydraulic leak' });
+    expect(decodeURIComponent(ok2.requestConfluence.mock.calls[0][0])).toContain('type = page AND space = "OPS" AND (label in ("sop"');
+  });
+
+  it('a page with a configured label is offered, and one with a removed label is not', async () => {
+    const page = { id: '5', title: 'Forklift hydraulic leak', metadata: { labels: { results: [{ name: 'howto' }] } }, body: { storage: { value: '<ol><li>Check the hydraulic leak at the seal</li></ol><p>forklift</p>' } } };
+    const storage = memoryStorage();
+    const a = make({ storage });
+    a.requestConfluence.mockResolvedValue(ok({ results: [page] }));
+    expect((await a.svc.findRepairSop({ assetType: 'forklift', symptom: 'hydraulic leak' })).matches).toEqual([]);
+    storage._m.set('config', { procedureLabels: ['howto'] });
+    const b = make({ storage });
+    b.requestConfluence.mockResolvedValue(ok({ results: [page] }));
+    expect((await b.svc.findRepairSop({ assetType: 'forklift', symptom: 'hydraulic leak' })).matches.map((m) => m.id)).toEqual(['5']);
+  });
+
+  it('the repeat window and threshold come from the settings', async () => {
+    const storage = memoryStorage();
+    storage._m.set('config', { repeatWindowDays: 7, repeatThreshold: 2 });
+    const { svc, requestJira } = make({ storage });
+    requestJira.mockResolvedValue(ok({ issues: searchHits.slice(0, 2) }));
+    // FLEET-7 is 20 days old, FLEET-9 one day: only one is inside 7 days
+    expect(await svc.getAssetHistory({ assetId: 'ASSET-402', currentKey: 'FLEET-9' })).toMatchObject({ windowDays: 7, failuresInWindow: 1, repeatFailure: false });
+  });
+});

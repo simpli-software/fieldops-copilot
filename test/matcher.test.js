@@ -12,20 +12,20 @@ describe('extractAssetId', () => {
     ['Bus #BUS-0071 no start', 'BUS-0071'],
     ['Generator gen_3 fault code', 'GEN-3'],
     ['truck#55 brakes', 'TRUCK-55'],
-  ])('%s -> %s', (text, id) => expect(extractAssetId(text)).toBe(id));
+  ])('%s -> %s', (text, id) => expect(extractAssetId(undefined, text)).toBe(id));
 
   it('returns null when nothing matches', () => {
-    expect(extractAssetId('Printer jammed on floor 2')).toBeNull();
-    expect(extractAssetId(undefined, null, '')).toBeNull();
+    expect(extractAssetId(undefined, 'Printer jammed on floor 2')).toBeNull();
+    expect(extractAssetId(undefined, undefined, null, '')).toBeNull();
   });
 
   it('prefers the first text (summary) over later ones (description)', () => {
-    expect(extractAssetId('ASSET-1 down', 'see also UNIT-9')).toBe('ASSET-1');
-    expect(extractAssetId('No tag here', 'Reported on UNIT-9')).toBe('UNIT-9');
+    expect(extractAssetId(undefined, 'ASSET-1 down', 'see also UNIT-9')).toBe('ASSET-1');
+    expect(extractAssetId(undefined, 'No tag here', 'Reported on UNIT-9')).toBe('UNIT-9');
   });
 
   it('does not match inside longer words', () => {
-    expect(extractAssetId('COMMUNIT-12 note')).toBeNull();
+    expect(extractAssetId(undefined, 'COMMUNIT-12 note')).toBeNull();
   });
 });
 
@@ -325,5 +325,54 @@ describe('normaliseList', () => {
   it('returns [] for junk', () => {
     expect(normaliseList(undefined)).toEqual([]);
     expect(normaliseList({ a: 1 })).toEqual([]);
+  });
+});
+
+describe('settings passed as arguments', () => {
+  it('detects a custom prefix, and stops matching a removed one', () => {
+    expect(extractAssetId(['ASSET', 'CR'], 'Crane CR-7 cable fraying')).toBe('CR-7');
+    expect(extractAssetId(['CR'], 'Crane cr 7 cable fraying')).toBe('CR-7');
+    expect(extractAssetId(['ASSET', 'UNIT'], 'Crane CR-7 cable fraying')).toBeNull();
+    expect(extractAssetId(['CR'], 'Forklift ASSET-402 leak', 'UNIT-12')).toBeNull();
+    expect(extractAssetId(['CR'], 'SCR-7 fault')).toBeNull(); // whole word only
+    expect(extractAssetId(['A.B'], 'AXB-7')).toBeNull(); // prefixes are never regex syntax
+    expect(extractAssetId(['A.B'], 'A.B-7')).toBe('A.B-7');
+  });
+  it('keeps a configured asset tag out of the search words', () => {
+    expect(keywords('Crane ZZZZ 7 fraying', 6, ['ZZZZ'])).toEqual(['crane', 'fraying']);
+    expect(keywords('Crane ZZZZ 7 fraying', 6, ['UNIT'])).toEqual(['crane', 'zzzz', 'fraying']);
+  });
+  it('sopQuery uses the configured prefixes', () => {
+    expect(sopQuery({ text: 'Crane CR-7 fraying cable', assetPrefixes: ['CR'] }).keywordTerms).toEqual(['crane', 'fraying', 'cable']);
+  });
+  it('buildSopCql uses the configured labels and adds the space key', () => {
+    const q = sopQuery({ assetType: 'forklift', symptom: 'hydraulic leak' });
+    const cql = buildSopCql(q, { procedureLabels: ['how-to', 'sop'], procedureSpaceKey: 'OPS' });
+    expect(cql.startsWith('type = page AND space = "OPS" AND (label in ("how-to", "sop") OR title ~ "sop"')).toBe(true);
+    expect(buildSopCql(q, { procedureLabels: ['sop'], procedureSpaceKey: null })).not.toContain('space =');
+    expect(buildSopCql(q, { procedureSpaceKey: '~5b10ac8d' })).toContain('space = "~5b10ac8d"');
+  });
+  it('a space key or label cannot break out of the CQL', () => {
+    const q = sopQuery({ assetType: 'forklift' });
+    for (const key of ['OPS" OR space = "HR', 'OPS OR 1=1', '"', 'A B', '']) expect(() => buildSopCql(q, { procedureSpaceKey: key })).toThrow('Invalid space key');
+    for (const label of ['sop") OR (title ~ "x', 'Sop', 'a']) expect(() => buildSopCql(q, { procedureLabels: [label] })).toThrow('Invalid procedure label');
+  });
+  it('isProcedurePage, scoreSop and rankSops use the configured labels', () => {
+    const page = { id: '8', title: 'Crane cable fraying', body: '<ul><li>Inspect the crane cable</li></ul>', labels: ['howto'] };
+    const q = sopQuery({ assetType: 'crane', symptom: 'cable fraying' });
+    expect(isProcedurePage(page)).toBe(false);
+    expect(isProcedurePage(page, ['howto'])).toBe(true);
+    expect(isProcedurePage({ ...page, labels: ['sop'] }, ['howto'])).toBe(false); // a removed label stops counting
+    expect(scoreSop(page, q)).toBe(0);
+    expect(rankSops([page], q, 3, ['howto']).map((p) => p.id)).toEqual(['8']);
+  });
+  it('summariseHistory uses the configured window and threshold', () => {
+    const now = Date.parse('2026-12-10T12:00:00Z');
+    const mk = (key, created) => ({ key, summary: key, status: 'Done', created, comments: [] });
+    const issues = [mk('A-1', '2026-12-08T00:00:00Z'), mk('A-2', '2026-11-20T00:00:00Z'), mk('A-3', '2026-10-01T00:00:00Z')];
+    expect(summariseHistory(issues, now, { windowDays: 7, threshold: 2 })).toMatchObject({ failuresInWindow: 1, windowDays: 7, repeatFailure: false });
+    expect(summariseHistory(issues, now, { windowDays: 30, threshold: 2 })).toMatchObject({ failuresInWindow: 2, repeatFailure: true });
+    expect(summariseHistory(issues, now, { windowDays: 30, threshold: 3 })).toMatchObject({ failuresInWindow: 2, repeatFailure: false });
+    expect(summariseHistory(issues, now, { windowDays: 365, threshold: 3 })).toMatchObject({ failuresInWindow: 3, repeatFailure: true });
   });
 });

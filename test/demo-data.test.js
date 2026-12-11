@@ -14,7 +14,7 @@ describe('demo data', () => {
 
   it('forklift demo ticket detects ASSET-402, forklift, hydraulics and gets the forklift SOP', () => {
     const t = byRef['demo-forklift'];
-    expect(extractAssetId(t.summary, t.description)).toBe('ASSET-402');
+    expect(extractAssetId(undefined, t.summary, t.description)).toBe('ASSET-402');
     const type = inferAssetType(t.summary);
     const sym = inferSymptom(t.summary);
     expect([type, sym]).toEqual(['forklift', 'hydraulics']);
@@ -31,7 +31,7 @@ describe('demo data', () => {
   it('ASSET-402 trips the repeat-failure alert with the latest technician note', () => {
     const now = Date.parse('2026-12-10T12:00:00Z');
     const issues = tickets
-      .filter((t) => extractAssetId(t.summary, t.description) === 'ASSET-402')
+      .filter((t) => extractAssetId(undefined, t.summary, t.description) === 'ASSET-402')
       .map((t, i) => ({
         key: `FLEET-${i + 1}`,
         summary: t.summary,
@@ -47,7 +47,7 @@ describe('demo data', () => {
 
   it('bus demo ticket detects UNIT-12, bus, overheating and gets the bus SOP', () => {
     const t = byRef['demo-bus'];
-    expect(extractAssetId(t.summary)).toBe('UNIT-12');
+    expect(extractAssetId(undefined, t.summary)).toBe('UNIT-12');
     expect(inferAssetType(t.summary)).toBe('bus');
     expect(inferSymptom(t.summary)).toBe('overheating');
     expect(rankSops(pages, sopQuery({ assetType: 'bus', symptom: 'overheating' })).map((p) => p.title)).toEqual(['SOP: School bus cooling system overheating']);
