@@ -80,7 +80,7 @@ function handoverProjectKey(payload) {
 export const shiftHandover = (payload, context) =>
   run(context, (svc) => svc.getShiftHandover({ projectKey: handoverProjectKey(payload), sinceHours: own(payload, 'sinceHours') }));
 
-export const triageTicket =(payload, context) => run(context, (svc) => svc.triageTicket({ issueKey: triageIssueKey(payload) }));
+export const triageTicket = (payload, context) => run(context, (svc) => svc.triageTicket({ issueKey: triageIssueKey(payload) }));
 
 export const getAssetHistory = (payload, context) =>
   run(context, (svc) => svc.getAssetHistory({ assetId: payload?.assetId, currentKey: payload?.issueKey ?? null }));
