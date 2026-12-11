@@ -2,16 +2,14 @@
 // Pure functions only: no Forge APIs, no clock reads, no randomness.
 // Everything here is unit tested in test/matcher.test.js.
 
-export const ASSET_PREFIXES = [
-  'ASSET', 'UNIT', 'TRUCK', 'BUS', 'VEH', 'TRL', 'EQ', 'GEN', 'PUMP', 'FORK', 'HVAC', 'CMP',
-];
+import { DEFAULT_CONFIG, LABEL_RE, SPACE_RE } from './config.js';
 
-const ASSET_RE = new RegExp(`\\b(${ASSET_PREFIXES.join('|')})[-_ ]?#?(\\d{1,6})\\b`, 'i');
+// Settings (asset prefixes, procedure labels, repeat window and threshold) come in as arguments.
+// The defaults here only fill an omitted argument; the service always passes the stored settings.
+const assetRe = (prefixes) => new RegExp(`\\b(${prefixes.map(escapeRegex).join('|')})[-_ ]?#?(\\d{1,6})\\b`, 'i');
 const ASSET_ID_STRICT_RE = /^[A-Z]{2,10}-\d{1,6}$/;
 const ISSUE_KEY_RE = /^[A-Z][A-Z0-9_]{0,254}-\d{1,10}$/;
 
-export const REPEAT_WINDOW_DAYS = 90;
-export const REPEAT_THRESHOLD = 2;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // Asset types: canonical name -> keywords that identify it in free text.
@@ -42,7 +40,8 @@ export const SYMPTOMS = {
 };
 
 /** First asset ID in the text, normalised to PREFIX-NUMBER, or null. */
-export function extractAssetId(...texts) {
+export function extractAssetId(prefixes, ...texts) {
+  const ASSET_RE = assetRe(prefixes ?? DEFAULT_CONFIG.assetPrefixes);
   for (const text of texts) {
     if (typeof text !== 'string' || !text) continue;
     const m = text.match(ASSET_RE);
@@ -134,9 +133,9 @@ const STOPWORDS = new Set([
 const clean = (v) => noApostrophes(v).toLowerCase().replace(/[^a-z0-9 -]/g, ' ').replace(/\s+/g, ' ').trim();
 
 /** Significant words from free text: no asset tags, issue keys, numbers, short or filler words. */
-export function keywords(text, max = 6) {
+export function keywords(text, max = 6, prefixes = DEFAULT_CONFIG.assetPrefixes) {
   const out = [];
-  const stripped = String(text ?? '').replace(new RegExp(ASSET_RE.source, 'gi'), ' ').replace(/\b[A-Z][A-Z0-9_]+-\d+\b/g, ' ');
+  const stripped = String(text ?? '').replace(new RegExp(assetRe(prefixes).source, 'gi'), ' ').replace(/\b[A-Z][A-Z0-9_]+-\d+\b/g, ' ');
   for (const raw of clean(stripped).split(/[ -]+/)) {
     // Plain plurals are reduced ("brakes" -> "brake", "batteries" -> "battery") so they match
     // either form on a page.
@@ -167,21 +166,21 @@ const SYMPTOM_SOP_TERMS = {
  *   working"), requireContext stays set and nothing is offered: any pick would be a guess.
  * - keywordTerms: when neither is known; taken from the ticket text.
  */
-export function sopQuery({ assetType, symptom, text } = {}) {
+export function sopQuery({ assetType, symptom, text, assetPrefixes } = {}) {
   // Accept a canonical name ("fault-code") as well as free text ("check engine light").
   const canon = (table, v) => (typeof v === 'string' && Object.hasOwn(table, v.trim().toLowerCase()) ? v.trim().toLowerCase() : null);
   const typeKey = canon(ASSET_TYPES, assetType) ?? inferAssetType(assetType);
   const symKey = canon(SYMPTOMS, symptom) ?? inferSymptom(symptom);
-  const typeTerms = typeKey ? [typeKey, ...ASSET_TYPES[typeKey].slice(0, 2)] : keywords(assetType, 3);
+  const typeTerms = typeKey ? [typeKey, ...ASSET_TYPES[typeKey].slice(0, 2)] : keywords(assetType, 3, assetPrefixes);
   const symptomTerms = symKey
     ? SYMPTOM_SOP_TERMS[symKey] ?? [symKey.replace(/-/g, ' '), ...SYMPTOMS[symKey].slice(0, 2)]
-    : keywords(symptom, 4);
+    : keywords(symptom, 4, assetPrefixes);
   const uniq = (arr) => [...new Set(arr.map(clean).filter((t) => t.length >= 3))];
   const q = { typeTerms: uniq(typeTerms), symptomTerms: uniq(symptomTerms), contextTerms: [], keywordTerms: [], requireContext: false };
 
   // The ticket's words that the type and symptom terms do not already cover.
   const known = [...q.typeTerms, ...q.symptomTerms, ...(typeKey ? ASSET_TYPES[typeKey] : []), ...(symKey ? SYMPTOMS[symKey] : [])];
-  const rest = keywords(text, 8).filter((w) => !known.some((t) => countHits(w, t) > 0 || countHits(t, w) > 0)).slice(0, 6);
+  const rest = keywords(text, 8, assetPrefixes).filter((w) => !known.some((t) => countHits(w, t) > 0 || countHits(t, w) > 0)).slice(0, 6);
   const haveType = q.typeTerms.length > 0;
   const haveSymptom = q.symptomTerms.length > 0;
   if (!haveType && !haveSymptom) q.keywordTerms = rest;
@@ -192,25 +191,31 @@ export function sopQuery({ assetType, symptom, text } = {}) {
   return q;
 }
 
-export const PROCEDURE_LABELS = ['sop', 'procedure', 'runbook', 'manual', 'checklist', 'maintenance', 'repair', 'work-instruction', 'troubleshooting'];
 const PROCEDURE_TITLE_WORDS = ['sop', 'procedure', 'runbook', 'manual', 'checklist', 'maintenance', 'repair', 'troubleshooting'];
 const PROCEDURE_TITLE_RE = /\b(sop|procedures?|runbook|manual|checklist|maintenance|repair|work instructions?|troubleshooting)\b/i;
 
 /** Only pages that look like procedures can be offered as a repair SOP. */
-export function isProcedurePage(page) {
+export function isProcedurePage(page, procedureLabels = DEFAULT_CONFIG.procedureLabels) {
   const labels = (page.labels ?? []).map((l) => String(l).toLowerCase());
-  return labels.some((l) => PROCEDURE_LABELS.includes(l)) || PROCEDURE_TITLE_RE.test(page.title ?? '');
+  return labels.some((l) => procedureLabels.includes(l)) || PROCEDURE_TITLE_RE.test(page.title ?? '');
 }
 
-/** CQL that pulls candidate procedure pages. Final filtering and ranking happen locally. */
-export function buildSopCql(query) {
+/**
+ * CQL that pulls candidate procedure pages. Final filtering and ranking happen locally.
+ * Labels and the space key are validated by normaliseConfig (letters, digits, hyphen, ~), so
+ * they cannot break out of the quotes; they are still checked here.
+ */
+export function buildSopCql(query, { procedureLabels = DEFAULT_CONFIG.procedureLabels, procedureSpaceKey = null } = {}) {
+  if (!procedureLabels.every((l) => LABEL_RE.test(l))) throw new Error('Invalid procedure label');
+  if (procedureSpaceKey !== null && !SPACE_RE.test(procedureSpaceKey)) throw new Error('Invalid space key');
   const terms = [...query.typeTerms, ...query.symptomTerms, ...query.contextTerms, ...query.keywordTerms].slice(0, 14);
   if (terms.length === 0) throw new Error('Nothing to search for');
   const looksLikeProcedure = [
-    `label in (${PROCEDURE_LABELS.map((l) => `"${l}"`).join(', ')})`,
+    `label in (${procedureLabels.map((l) => `"${l}"`).join(', ')})`,
     ...PROCEDURE_TITLE_WORDS.map((w) => `title ~ "${w}"`),
   ].join(' OR ');
-  return `type = page AND (${looksLikeProcedure}) AND (${terms.map((t) => `text ~ "${t}"`).join(' OR ')})`;
+  const space = procedureSpaceKey ? ` AND space = "${procedureSpaceKey}"` : '';
+  return `type = page${space} AND (${looksLikeProcedure}) AND (${terms.map((t) => `text ~ "${t}"`).join(' OR ')})`;
 }
 
 function groupScore(page, terms) {
@@ -240,8 +245,8 @@ function groupScore(page, terms) {
  *   other words, and a ticket with no other words gets nothing;
  * - with only free-text keywords, it needs a title hit or two different keywords.
  */
-export function scoreSop(page, query) {
-  if (!isProcedurePage(page)) return 0;
+export function scoreSop(page, query, procedureLabels = DEFAULT_CONFIG.procedureLabels) {
+  if (!isProcedurePage(page, procedureLabels)) return 0;
   const p = {
     title: (page.title ?? '').toLowerCase(),
     body: htmlToText(page.body ?? '').toLowerCase(),
@@ -258,9 +263,9 @@ export function scoreSop(page, query) {
   return type.score + symptom.score + context.score + kw.score;
 }
 
-export function rankSops(pages, query, limit = 3) {
+export function rankSops(pages, query, limit = 3, procedureLabels = DEFAULT_CONFIG.procedureLabels) {
   return pages
-    .map((p) => ({ ...p, score: scoreSop(p, query) }))
+    .map((p) => ({ ...p, score: scoreSop(p, query, procedureLabels) }))
     .filter((p) => p.score > 0)
     .sort((a, b) => b.score - a.score || String(a.title).localeCompare(String(b.title)) || String(a.id).localeCompare(String(b.id)))
     .slice(0, limit);
@@ -337,7 +342,7 @@ export function adfToText(node) {
  * issues: [{ key, summary, status, created, resolved, comments: [{ author, created, body }] }]
  * nowMs is passed in so the result is deterministic.
  */
-export function summariseHistory(issues, nowMs, { currentKey = null, windowDays = REPEAT_WINDOW_DAYS } = {}) {
+export function summariseHistory(issues, nowMs, { currentKey = null, windowDays = DEFAULT_CONFIG.repeatWindowDays, threshold = DEFAULT_CONFIG.repeatThreshold } = {}) {
   const sorted = [...issues].sort((a, b) => Date.parse(b.created) - Date.parse(a.created) || String(a.key).localeCompare(String(b.key)));
   const since = nowMs - windowDays * DAY_MS;
   const recent = sorted.filter((i) => Date.parse(i.created) >= since);
@@ -357,7 +362,7 @@ export function summariseHistory(issues, nowMs, { currentKey = null, windowDays 
     totalTickets: sorted.length,
     failuresInWindow: recent.length,
     windowDays,
-    repeatFailure: recent.length >= REPEAT_THRESHOLD,
+    repeatFailure: recent.length >= threshold,
     tickets: past.slice(0, 10).map(({ key, summary, status, created, resolved }) => ({ key, summary, status, created, resolved: resolved ?? null })),
     lastTechnicianNote: lastNote,
   };

@@ -13,6 +13,7 @@ import {
   adfToText, buildAssetJql, buildSopCql, extractAssetId, inferAssetType, inferSymptom,
   isValidIssueKey, normaliseAssetId, normaliseList, parseSop, rankSops, sopQuery, summariseHistory,
 } from './matcher.js';
+import { loadConfig } from './config.js';
 import { buildSignoffAdf, buildSignoffRecord } from './signoff.js';
 
 const MAX_SIGNOFFS_KEPT = 20;
@@ -56,6 +57,10 @@ const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/
  * }
  */
 export function createService({ requestJira, requestConfluence, route, storage, now = () => Date.now(), actor = null }) {
+  // Settings are read once per invocation (a service is built per invocation) and passed down.
+  let configPromise;
+  const getConfig = () => (configPromise ??= loadConfig(storage));
+
   if (actor && !(typeof actor.accountId === 'string' && ACCOUNT_RE.test(actor.accountId))) {
     throw new InputError('This tool needs a signed-in Atlassian user');
   }
@@ -107,13 +112,14 @@ export function createService({ requestJira, requestConfluence, route, storage, 
       const allowed = ID_RE.test(id) ? await allowedIssueIds(['BROWSE_PROJECTS'], [id]) : new Set();
       if (!allowed.has(id)) throw new InputError(NOT_FOUND_READ);
     }
+    const { assetPrefixes } = await getConfig();
     const summary = issue.fields?.summary ?? '';
     const description = adfToText(issue.fields?.description);
     return {
       issueKey: issue.key ?? issueKey,
       summary,
       description: description.trim().slice(0, DESCRIPTION_MAX),
-      assetId: extractAssetId(summary, description),
+      assetId: extractAssetId(assetPrefixes, summary, description),
       assetType: inferAssetType(summary, description),
       symptom: inferSymptom(summary, description),
     };
@@ -151,17 +157,19 @@ export function createService({ requestJira, requestConfluence, route, storage, 
         .map((c) => ({ author: c.author?.displayName ?? 'Unknown', created: c.created, body: adfToText(c.body) })),
     }));
     const truncated = Boolean(data.nextPageToken) || (data.issues ?? []).length >= SEARCH_MAX;
-    return { assetId: id, ...summariseHistory(issues, now(), { currentKey }), truncated };
+    const { repeatWindowDays, repeatThreshold } = await getConfig();
+    return { assetId: id, ...summariseHistory(issues, now(), { currentKey, windowDays: repeatWindowDays, threshold: repeatThreshold }), truncated };
   }
 
   async function findRepairSop({ assetType, symptom, text }) {
-    const query = sopQuery({ assetType, symptom, text });
+    const config = await getConfig();
+    const query = sopQuery({ assetType, symptom, text, assetPrefixes: config.assetPrefixes });
     if (query.typeTerms.length + query.symptomTerms.length + query.keywordTerms.length === 0) {
       // A ticket with nothing searchable in it simply has no procedure; no input at all is a mistake.
       if (String(text ?? '').trim()) return { assetType: assetType ?? null, symptom: symptom ?? null, cql: null, matches: [] };
       throw new InputError('assetType, symptom or a description of the fault is required');
     }
-    const cql = buildSopCql(query);
+    const cql = buildSopCql(query, config);
     const data = await json(
       await requestConfluence(route`/wiki/rest/api/content/search?cql=${cql}&limit=25&expand=body.storage,metadata.labels`),
       'Confluence search',
@@ -176,7 +184,7 @@ export function createService({ requestJira, requestConfluence, route, storage, 
         labels: (p.metadata?.labels?.results ?? []).map((l) => l.name),
         url: p._links?.webui ? `${base}${p._links.webui}` : null,
       }));
-    let ranked = rankSops(pages, query, actor ? SOP_CANDIDATES_CHECKED : SOP_RESULTS);
+    let ranked = rankSops(pages, query, actor ? SOP_CANDIDATES_CHECKED : SOP_RESULTS, config.procedureLabels);
     if (actor) {
       const readable = [];
       for (const p of ranked) {

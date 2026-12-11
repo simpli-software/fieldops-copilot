@@ -14,7 +14,7 @@ The panel (`jira:issuePanel`, key `fieldops-panel`) appears on Jira and JSM issu
 
 The panel has three cards.
 
-1. **Asset history.** Shows the last 3 past tickets for the asset, and the last technician note. If the asset has 2 or more tickets in the last 90 days (counting the current one), a repeat-failure alert shows.
+1. **Asset history.** Shows the last 3 past tickets for the asset, and the last technician note. If the asset has the set number of tickets (2 by default, counting the current one) inside the repeat window (90 days by default), a repeat-failure alert shows.
 2. **Repair SOP.** Shows the matching Confluence SOP. Safety items come first. Steps are checkboxes. Ticks are saved per issue in Forge storage.
 3. **Sign-off.** Tick the parts from the SOP, add other parts, and type the technician's name. One button posts a structured compliance comment on the ticket. On Jira Service Management it is an internal note, so customers do not see it. The comment has the technician's name, the UTC time, an @mention of the user who submitted it, the asset, the procedure, the completed steps and the parts needed.
 
@@ -23,7 +23,7 @@ The panel has three cards.
 The Rovo MCP module (`rovo:mcp`, key `fieldops-mcp`, named "FieldOps Copilot MCP") exposes four tools.
 
 - `triage-ticket` (GET): one call for a whole triage. Takes an issue key and returns the ticket, the detected asset, its history with the repeat-failure flag, and the matching procedure.
-- `get-asset-history` (GET): past breakdown tickets for an asset, the repeat-failure count for the last 90 days, and the last technician note.
+- `get-asset-history` (GET): past breakdown tickets for an asset, the repeat-failure count for the configured window (90 days by default), and the last technician note.
 - `find-repair-sop` (GET): searches Confluence for the procedure that matches an asset type and symptom. Returns steps, the safety checklist and part numbers.
 - `log-diagnostic-signoff` (CREATE): records a sign-off with the completed steps and parts needed, and posts the compliance comment on the issue.
 
@@ -221,7 +221,24 @@ Matching is deterministic. The app does not use an AI model.
   - it mentions the symptom, when the symptom is known;
   - when only one of the two is known, it also mentions another word from the ticket. A truck ticket about a slipping transmission is never answered with a truck brake procedure.
   - a ticket that names only the equipment ("Forklift not working") gets no procedure, because any pick would be a guess.
-- **Repeat failure.** The asset is flagged when it has 2 or more tickets, including the current one, in the last 90 days.
+- **Repeat failure.** The asset is flagged when it has the configured number of tickets (2 by default), including the current one, inside the repeat window (90 days by default).
+
+## Configuration
+
+A Jira administrator sets the app up on the **FieldOps Copilot** page in Jira settings (Apps, or the Get started page for apps). Only Jira administrators can open it or save changes; the app checks this on the server every time. With nothing saved, the app behaves as described in "How matching works".
+
+The page starts with a setup checklist: whether Confluence can be reached (install the app on Confluence too if it cannot), and a reminder to enable the MCP tools in Atlassian Administration.
+
+| Setting | Allowed values | Default |
+|---|---|---|
+| Asset prefixes | 1 to 30 prefixes, each 2 to 10 letters A-Z. Case does not matter. For example `UNIT, CR` finds UNIT-12 and CR-7. | ASSET, UNIT, TRUCK, BUS, VEH, TRL, EQ, GEN, PUMP, FORK, HVAC, CMP |
+| Procedure labels | 1 to 15 labels, each 2 to 40 lower-case letters, digits or hyphens. A Confluence page with one of these labels counts as a repair procedure. | sop, procedure, runbook, manual, checklist, maintenance, repair, work-instruction, troubleshooting |
+| Procedure space key | Optional. Letters and digits (up to 64), or a personal space such as `~abc123`. Only this space is searched. | empty (every space) |
+| Repeat window (days) | Whole number, 7 to 365 | 90 |
+| Repeat threshold (tickets) | Whole number, 2 to 10. Counts the current ticket. | 2 |
+| Automatic triage | On or off. Saved now; used by a later release. | on |
+
+If any field is invalid, the page names the field and saves nothing. Changes apply to the next panel load or MCP call.
 
 ## Permissions and data
 

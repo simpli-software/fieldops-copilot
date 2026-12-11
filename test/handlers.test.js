@@ -116,3 +116,34 @@ describe('safely', () => {
     log.mockRestore();
   });
 });
+
+describe('consent errors in the panel resolver', () => {
+  const calls = {
+    getContext: ['getIssueContext', {}],
+    getAssetHistory: ['getAssetHistory', { assetId: 'ASSET-1' }],
+    findRepairSop: ['findRepairSop', { assetType: 'pump' }],
+    getChecklist: ['getChecklist', { pageId: '1' }],
+    setChecklistItem: ['setChecklistItem', { pageId: '1', itemId: 's-a', checked: true }],
+    signOff: ['logDiagnosticSignoff', { technician: 'Ana', completedSteps: ['a'] }],
+  };
+  for (const [fn, [method, payload]] of Object.entries(calls)) {
+    it(`${fn} lets the consent error out unchanged, and still hides any other failure`, async () => {
+      const err = needsAuth();
+      userSvc[method].mockRejectedValue(err);
+      await expect(callResolver(fn, payload)).rejects.toBe(err);
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      userSvc[method].mockRejectedValue(new Error('boom'));
+      await expect(callResolver(fn, payload)).resolves.toEqual(GENERIC);
+      log.mockRestore();
+    });
+  }
+
+  it('safely() rethrows a consent error without logging it, but not when the caller opts out', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const err = needsAuth();
+    await expect(safely(async () => { throw err; })).rejects.toBe(err);
+    expect(log).not.toHaveBeenCalled();
+    await expect(safely(async () => { throw err; }, { rethrowConsent: false })).resolves.toEqual(GENERIC);
+    log.mockRestore();
+  });
+});

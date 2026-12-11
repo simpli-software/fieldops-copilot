@@ -7,13 +7,13 @@
 // permissions itself (fail closed). Identity always comes from the Forge invocation, never
 // from tool inputs.
 import { invokerAccountId, serviceAsAppFor, serviceAsUser } from '../lib/forge.js';
-import { safely } from '../lib/errors.js';
+import { isConsentError, safely } from '../lib/errors.js';
 import { InputError } from '../lib/service.js';
 
 const GRANT_ACCESS =
   'FieldOps Copilot cannot act for you from this client yet. Open the FieldOps Copilot panel on any Jira issue once, allow access, then try again.';
 const PERMISSION_CHECK = /^(Page permission|Permission) check failed/;
-const needsConsent = (err) => err?.name === 'NEEDS_AUTHENTICATION_ERR' || err?.status === 401;
+const needsConsent = (err) => isConsentError(err) || err?.status === 401;
 
 function run(context, fn) {
   return safely(async () => {
@@ -35,7 +35,7 @@ function run(context, fn) {
       }
       throw err;
     }
-  });
+  }, { rethrowConsent: false });
 }
 
 export const triageTicket = (payload, context) => run(context, (svc) => svc.triageTicket({ issueKey: payload?.issueKey }));

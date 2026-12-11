@@ -8,6 +8,15 @@ modules:
       title: FieldOps Copilot
       icon: resource:panel-icon;icon.svg
 
+  jira:adminPage:
+    - key: fieldops-admin
+      resource: admin-ui
+      resolver:
+        function: admin-resolver
+      render: native
+      title: FieldOps Copilot
+      useAsGetStarted: true
+
   rovo:mcp:
     - key: fieldops-mcp
       name: FieldOps Copilot MCP
@@ -34,7 +43,7 @@ modules:
       name: Get asset history
       function: get-asset-history-fn
       actionVerb: GET
-      description: Past Jira/JSM breakdown tickets for an equipment or fleet asset, the repeat-failure count for the last 90 days, and the last technician note.
+      description: Past Jira/JSM breakdown tickets for an equipment or fleet asset, the repeat-failure count for the configured window (90 days by default), and the last technician note.
       inputs:
         assetId:
           title: Asset ID
@@ -94,6 +103,8 @@ modules:
   function:
     - key: panel-resolver
       handler: resolvers/index.handler
+    - key: admin-resolver
+      handler: resolvers/admin.handler
     - key: triage-ticket-fn
       handler: mcp/actions.triageTicket
     - key: get-asset-history-fn
@@ -106,6 +117,8 @@ modules:
 resources:
   - key: panel-ui
     path: src/frontend/index.jsx
+  - key: admin-ui
+    path: src/frontend/admin.jsx
   - key: panel-icon
     path: assets
 
