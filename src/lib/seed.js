@@ -1,8 +1,14 @@
 // One-click demo data. Runs as the signed-in administrator (every request goes through the
 // user's own session) and only from the settings page resolver. Safe to run again: an item
 // that already exists is skipped, and an item that exists without its technician comment or
-// labels is completed. Work is bounded: 1 issue type lookup, then at most 4 tickets (a search,
-// a create and a comment each) and 2 pages (a search, a create and a label call each).
+// labels is completed. The app only ever completes a page it created (the id is in its
+// record, or the page carries the fieldops-demo label); any other page with the same title is
+// left untouched. Search is eventually consistent, so every item is looked up first by the id in
+// a small record in app storage (a direct GET), then by search. The record holds ids and keys
+// only. Work is bounded. Worst case after the admin check: 23 Jira and Confluence calls
+// (1 issue type lookup; per ticket a GET, a search, a create and, for 2 of the 4, a comment;
+// per page a GET, a search, a create and a label call), plus 2 storage reads and at most 12
+// storage writes. Two invocations at the very same instant can still both create (no lock).
 import { adf, DEMO_LABEL, sops, tickets } from './demo-data.js';
 import { SPACE_RE } from './config.js';
 import { isConsentError } from './errors.js';
@@ -11,6 +17,7 @@ import { InputError } from './service.js';
 
 const PROJECT_KEY_RE = /^[A-Z][A-Z0-9_]{1,254}$/;
 const PAGE_ID_RE = /^\d{1,18}$/;
+const LEFT_ALONE = 'A page with this title already exists in this space and was not created by FieldOps Copilot. It was left unchanged.';
 const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/json' };
 
 // Status only: never echo response bodies, they can hold customer data.
@@ -45,7 +52,34 @@ export function validateSeedInput({ projectKey, spaceKey } = {}) {
   return { projectKey: project, spaceKey: space };
 }
 
-export function createSeeder({ requestJira, requestConfluence, route }) {
+// What the seed created, by demo ref: ids and keys only, never titles or content. A storage
+// failure never fails the seed: the item falls back to the search path.
+function ledger(storage, storageKey, refs, valid) {
+  const data = {};
+  const warn = (op) => console.error(`FieldOps demo record ${op} failed`);
+  const save = async () => {
+    try {
+      await storage.set(storageKey, data);
+    } catch {
+      warn('write');
+    }
+  };
+  return {
+    async load() {
+      try {
+        const stored = await storage.get(storageKey);
+        for (const ref of refs) if (valid(stored?.[ref])) data[ref] = stored[ref];
+      } catch {
+        warn('read');
+      }
+    },
+    get: (ref) => data[ref],
+    put: (ref, value) => { data[ref] = value; return save(); },
+    drop: (ref) => { delete data[ref]; return save(); },
+  };
+}
+
+export function createSeeder({ requestJira, requestConfluence, route, storage }) {
   async function pickIssueType(projectKey) {
     let data;
     try {
@@ -62,20 +96,30 @@ export function createSeeder({ requestJira, requestConfluence, route }) {
     return String(type.id);
   }
 
-  async function seedTicket(t, { projectKey, issueTypeId }) {
-    const found = await body(
-      await requestJira(route`/rest/api/3/search/jql`, {
-        method: 'POST',
-        headers: JSON_HEADERS,
-        body: JSON.stringify({
-          jql: `project = "${projectKey}" AND labels = "${DEMO_LABEL}" AND summary ~ "\\"${jqlQuote(t.summary)}\\""`,
-          fields: ['summary', 'comment'],
-          maxResults: 10,
+  async function seedTicket(t, { projectKey, issueTypeId, record }) {
+    let existing = null;
+    const stored = record.get(t.ref);
+    if (stored) {
+      const res = await requestJira(route`/rest/api/3/issue/${stored}?fields=summary,comment`);
+      if (res.status === 404) await record.drop(t.ref);
+      else existing = { key: stored, fields: (await body(res, 'Ticket lookup'))?.fields };
+    }
+    if (!existing) {
+      const found = await body(
+        await requestJira(route`/rest/api/3/search/jql`, {
+          method: 'POST',
+          headers: JSON_HEADERS,
+          body: JSON.stringify({
+            jql: `project = "${projectKey}" AND labels = "${DEMO_LABEL}" AND summary ~ "\\"${jqlQuote(t.summary)}\\""`,
+            fields: ['summary', 'comment'],
+            maxResults: 10,
+          }),
         }),
-      }),
-      'Jira search',
-    );
-    const existing = (found?.issues ?? []).find((i) => i.fields?.summary === t.summary && isValidIssueKey(i.key));
+        'Jira search',
+      );
+      existing = (found?.issues ?? []).find((i) => i.fields?.summary === t.summary) ?? null;
+      if (existing && !isValidIssueKey(existing.key)) throw new StatusError('Jira search', 502);
+    }
     let key = existing?.key;
     let status = 'skipped';
     let needsNote = false;
@@ -102,6 +146,7 @@ export function createSeeder({ requestJira, requestConfluence, route }) {
       if (!isValidIssueKey(created?.key)) throw new StatusError('Ticket create', 502);
       key = created.key;
       status = 'created';
+      await record.put(t.ref, key);
       needsNote = Boolean(t.techNote);
     }
     if (needsNote) {
@@ -123,18 +168,33 @@ export function createSeeder({ requestJira, requestConfluence, route }) {
     return { kind: 'ticket', ref: t.ref, title: t.summary, status, key, link: `/browse/${key}` };
   }
 
-  async function seedPage(s, { spaceKey }) {
-    const cql = `space = "${spaceKey}" AND type = page AND title = "${s.title.replace(/"/g, '')}"`;
-    const found = await body(
-      await requestConfluence(route`/wiki/rest/api/content/search?cql=${cql}&limit=1&expand=metadata.labels`),
-      'Confluence search',
-    );
-    const existing = found?.results?.[0];
+  async function seedPage(s, { spaceKey, record, slot }) {
+    let existing = null;
+    const stored = record.get(slot);
+    if (stored) {
+      const res = await requestConfluence(route`/wiki/rest/api/content/${stored}?expand=metadata.labels`);
+      const page = res.status === 404 ? null : await body(res, 'Page lookup');
+      if (!page || (page.status !== undefined && page.status !== 'current')) await record.drop(slot);
+      else existing = { ...page, id: stored };
+    }
+    if (!existing) {
+      const cql = `space = "${spaceKey}" AND type = page AND title = "${s.title.replace(/"/g, '')}"`;
+      const found = await body(
+        await requestConfluence(route`/wiki/rest/api/content/search?cql=${cql}&limit=1&expand=metadata.labels`),
+        'Confluence search',
+      );
+      existing = found?.results?.[0] ?? null;
+      if (existing && !PAGE_ID_RE.test(String(existing.id))) throw new StatusError('Confluence search', 502);
+      // A page with this title that the app did not create: no label call, no create.
+      if (existing && !(existing.metadata?.labels?.results ?? []).some((l) => l.name === DEMO_LABEL)) {
+        return { kind: 'page', ref: s.title, title: s.title, status: 'untouched', reason: LEFT_ALONE };
+      }
+    }
     let id;
     let link;
     let status = 'skipped';
     let have = [];
-    if (existing && PAGE_ID_RE.test(String(existing.id))) {
+    if (existing) {
       id = String(existing.id);
       link = pageLink(id, existing._links?.webui);
       have = (existing.metadata?.labels?.results ?? []).map((l) => l.name);
@@ -156,6 +216,7 @@ export function createSeeder({ requestJira, requestConfluence, route }) {
       id = String(page.id);
       link = pageLink(id, page._links?.webui);
       status = 'created';
+      await record.put(slot, id);
     }
     const missing = s.labels.filter((l) => !have.includes(l));
     if (missing.length > 0) {
@@ -191,15 +252,22 @@ export function createSeeder({ requestJira, requestConfluence, route }) {
   async function seedDemo(input) {
     const { projectKey, spaceKey } = validateSeedInput(input);
     const issueTypeId = await pickIssueType(projectKey);
-    // Tickets run in order (the older breakdowns first); pages run beside them.
+    // Tickets run in order (the older breakdowns first); pages run beside them. Each track
+    // has its own record key, so the two never overwrite each other.
     const ticketTrack = async () => {
+      const record = ledger(storage, `fieldops-demo-seed:jira:${projectKey}`, tickets.map((t) => t.ref), (v) => isValidIssueKey(v));
+      await record.load();
       const out = [];
-      for (const t of tickets) out.push(await guarded({ kind: 'ticket', ref: t.ref, title: t.summary }, () => seedTicket(t, { projectKey, issueTypeId })));
+      for (const t of tickets) out.push(await guarded({ kind: 'ticket', ref: t.ref, title: t.summary }, () => seedTicket(t, { projectKey, issueTypeId, record })));
       return out;
     };
     const pageTrack = async () => {
+      const record = ledger(storage, `fieldops-demo-seed:confluence:${spaceKey.replace('~', '_')}`, sops.map((_, i) => `page-${i}`), (v) => typeof v === 'string' && PAGE_ID_RE.test(v));
+      await record.load();
       const out = [];
-      for (const s of sops) out.push(await guarded({ kind: 'page', ref: s.title, title: s.title }, () => seedPage(s, { spaceKey })));
+      for (const [i, s] of sops.entries()) {
+        out.push(await guarded({ kind: 'page', ref: s.title, title: s.title }, () => seedPage(s, { spaceKey, record, slot: `page-${i}` })));
+      }
       return out;
     };
     const [ticketItems, pageItems] = await Promise.all([ticketTrack(), pageTrack()]);

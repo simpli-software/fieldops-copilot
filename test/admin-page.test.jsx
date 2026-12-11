@@ -111,6 +111,22 @@ describe('settings page', () => {
       expect(text(root)).toContain('Open the forklift ticket FLEET-3');
     });
 
+    it('shows a page the app left unchanged with its own label and message', async () => {
+      const seedDemo = vi.fn(() => ({
+        items: [{ kind: 'page', ref: 'SOP: A', title: 'SOP: A', status: 'untouched', reason: 'A page with this title already exists in this space and was not created by FieldOps Copilot. It was left unchanged.' }],
+        failed: 0,
+        demoTickets: { forklift: null, bus: null },
+      }));
+      const root = await mount({ ...base, seedDemo });
+      type(root);
+      await act(async () => button(root, 1).props.onClick());
+      await flush();
+      expect(text(root)).toContain('Left unchanged');
+      expect(text(root)).toContain('was left unchanged');
+      expect(text(root)).toContain('except for a page that already existed');
+      expect(text(root)).not.toContain('Demo data is ready.');
+    });
+
     it('sends one request for a double click and disables the button while loading', async () => {
       let finish;
       const seedDemo = vi.fn(() => new Promise((r) => { finish = r; }));

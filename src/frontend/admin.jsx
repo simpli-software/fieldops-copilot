@@ -59,6 +59,7 @@ const STATUS_LOZENGE = {
   completed: { appearance: 'success', text: 'Completed' },
   skipped: { appearance: 'default', text: 'Already there' },
   failed: { appearance: 'removed', text: 'Failed' },
+  untouched: { appearance: 'moved', text: 'Left unchanged' },
 };
 
 function DemoData() {
@@ -88,18 +89,20 @@ function DemoData() {
   return (
     <Stack space="space.200">
       <Heading as="h3" size="small">Demo data</Heading>
-      <Text>Creates 4 sample tickets and 2 repair procedure pages so you can try FieldOps Copilot straight away. Running it again creates no duplicates.</Text>
+      <Text>Creates 4 sample tickets and 2 repair procedure pages so you can try FieldOps Copilot straight away. Running it again only adds what is missing.</Text>
       <Field id="demoProjectKey" label="Jira project key" help="The project that will get the sample tickets, for example FLEET." value={projectKey} onChange={setProjectKey} />
       <Field id="demoSpaceKey" label="Confluence space key" help="The space that will get the sample pages, for example OPS." value={spaceKey} onChange={setSpaceKey} />
       {error && <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage>}
       <LoadingButton appearance="primary" isLoading={busy} isDisabled={busy} onClick={load}>Load demo data</LoadingButton>
       {result && (
         <Stack space="space.100">
-          <SectionMessage appearance={result.failed > 0 ? 'warning' : 'success'}>
+          <SectionMessage appearance={result.failed > 0 || result.items.some((i) => i.status === 'untouched') ? 'warning' : 'success'}>
             <Text>
               {result.failed > 0
-                ? `${result.failed} item${result.failed === 1 ? '' : 's'} could not be created. Click Load demo data again to finish; nothing is duplicated.`
-                : 'Demo data is ready.'}
+                ? `${result.failed} item${result.failed === 1 ? '' : 's'} could not be created. Click Load demo data again to finish.`
+                : result.items.some((i) => i.status === 'untouched')
+                  ? 'Demo data is ready, except for a page that already existed and was left unchanged.'
+                  : 'Demo data is ready.'}
               {result.demoTickets.forklift ? ` Open the forklift ticket ${result.demoTickets.forklift} to see the panel.` : ''}
             </Text>
           </SectionMessage>
@@ -113,7 +116,7 @@ function DemoData() {
           ))}
         </Stack>
       )}
-      <HelperMessage>To remove the demo data later, search Jira for the label fieldops-demo and delete those tickets, then delete the two pages whose titles start with "SOP:" in your Confluence space.</HelperMessage>
+      <HelperMessage>To remove the demo data later, search Jira for the label fieldops-demo and delete those tickets, then search your Confluence space for the label fieldops-demo and delete those two pages.</HelperMessage>
     </Stack>
   );
 }
