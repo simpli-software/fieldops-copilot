@@ -14,7 +14,7 @@ import {
   isValidIssueKey, meanDaysBetween, normaliseAssetId, normaliseList, parseSop, PROJECT_KEY_RE, rankSops, sopQuery, summariseHistory,
 } from './matcher.js';
 import { loadConfig } from './config.js';
-import { buildHandover, normaliseIssue, normaliseSinceHours, NO_PROJECT, signoffTargets } from './handover.js';
+import { APP_MODE_NOTE, buildHandover, normaliseIssue, normaliseSinceHours, NO_PROJECT, signoffTargets } from './handover.js';
 import { HttpError, issueList, json, JSON_HEADERS, list } from './http.js';
 import { buildSignoffAdf, buildSignoffRecord, INTERNAL_COMMENT_PROPERTIES } from './signoff.js';
 
@@ -34,6 +34,9 @@ const LABELS_FAILED = 'The sign-off comment was posted, but the labels could not
 const ASSET_COPY_NOT_IN_TICKET = 'The sign-off was posted, but this ticket does not name that asset, so its parts are not kept for the asset\'s later tickets.';
 const NO_PROCEDURE_NEXT_STEP =
   'No matching procedure was found. Search again with a different equipment type or symptom, or ask an administrator to add a repair procedure page in Confluence.';
+
+const PROCEDURE_SEARCH_FAILED_NEXT_STEP =
+  'The procedure search failed, so it is not known whether a procedure exists. Try again, or check that you can read the Confluence space.';
 
 const ID_RE = /^\d{1,18}$/;
 const ITEM_RE = /^[sp]-[a-z0-9]{1,13}(-\d{1,3})?$/;
@@ -112,9 +115,11 @@ export function createService({ requestJira, requestConfluence, route, storage, 
       }),
       'Permission check',
     );
-    const entry = list(data, 'projectPermissions', 'Permission check').find((e) => e?.permission === 'BROWSE_PROJECTS');
-    if (!entry) throw new HttpError('Permission check', 502);
-    return (entry.projects ?? []).map(String).includes(id);
+    // Not list(): Jira may omit the entry when the caller has no access, and a 502 here would tell a
+    // hidden project from a missing one. Only a reply that lists the project id as granted is true.
+    const entries = Array.isArray(data?.projectPermissions) ? data.projectPermissions : [];
+    const entry = entries.find((e) => e?.permission === 'BROWSE_PROJECTS');
+    return Array.isArray(entry?.projects) && entry.projects.map(String).includes(id);
   }
 
   async function canReadPage(pageId) {
@@ -189,16 +194,22 @@ export function createService({ requestJira, requestConfluence, route, storage, 
         .filter((c) => !c.visibility)
         .map((c) => ({ author: c.author?.displayName ?? 'Unknown', created: c.created, body: adfToText(c.body) })),
     }));
-    const truncated = Boolean(data.nextPageToken) || found.length >= SEARCH_MAX;
+    // The cut-off comes from the app's own hit count, before the caller's filter. As the app that
+    // would reveal how many tickets exist that the caller cannot see, so it is not reported: the
+    // flag is null and one fixed note says the list may be incomplete. The interval figure, from the
+    // visible tickets only, is still given: its "(from T tickets)" states what it covers.
+    const cutOff = Boolean(data.nextPageToken) || found.length >= SEARCH_MAX;
+    const truncated = actor ? null : cutOff;
     const { repeatWindowDays, repeatThreshold } = await getConfig();
     // Same visible list as everything above: tickets the caller cannot see never count here either.
     // No figure from a truncated list: it would describe only the newest tickets.
     const dated = issues.filter((i) => Number.isFinite(Date.parse(i.created))).length;
-    const mean = truncated ? null : meanDaysBetween(issues.map((i) => i.created));
+    const mean = cutOff && !actor ? null : meanDaysBetween(issues.map((i) => i.created));
     return {
       assetId: id,
       ...summariseHistory(issues, now(), { currentKey, windowDays: repeatWindowDays, threshold: repeatThreshold }),
       truncated,
+      ...(actor ? { note: APP_MODE_NOTE } : {}),
       ticketIntervalDays: mean === null ? null : Math.round(mean * 10) / 10,
       ticketIntervalText: describeTicketInterval(mean, dated),
       partsLastTime: await partsUsedLastTime(id, issues, currentKey),
@@ -275,17 +286,25 @@ export function createService({ requestJira, requestConfluence, route, storage, 
     const ctx = await getIssueContext(issueKey);
     const history = ctx.assetId ? await getAssetHistory({ assetId: ctx.assetId, currentKey: ctx.issueKey }) : null;
     let matches = [];
+    let procedureSearchFailed = false;
     try {
       ({ matches } = await findRepairSop({ assetType: ctx.assetType, symptom: ctx.symptom, text: ctx.summary }));
     } catch (err) {
-      if (!(err instanceof InputError)) throw err; // nothing searchable in the ticket: no procedure
+      if (err instanceof HttpError) {
+        // A failed or unreadable Confluence reply (including no access) must not hide a good history,
+        // and must not read as "no procedure": a separate state.
+        console.error(`Old Hand procedure search not read: HTTP ${err.status}`);
+        procedureSearchFailed = true;
+      } else if (!(err instanceof InputError)) throw err; // nothing searchable in the ticket: no procedure
     }
     return {
       issue: { key: ctx.issueKey, summary: ctx.summary, description: ctx.description },
       asset: { id: ctx.assetId, type: ctx.assetType, symptom: ctx.symptom },
       history,
       procedure: matches[0] ?? null,
-      ...(matches.length === 0 && { nextStep: NO_PROCEDURE_NEXT_STEP }),
+      ...(procedureSearchFailed
+        ? { procedureSearchFailed: true, nextStep: PROCEDURE_SEARCH_FAILED_NEXT_STEP }
+        : matches.length === 0 && { nextStep: NO_PROCEDURE_NEXT_STEP }),
       otherProcedures: matches.slice(1).map(({ id, title, url }) => ({ id, title, url })),
     };
   }

@@ -771,7 +771,7 @@ describe('parts used last time', () => {
     const newest = Array.from({ length: 50 }, (_, i) => tk(200 + i));
     const s = site({ list: newest, stored: [entry(7)] });
     const h = await run(s, opts);
-    expect(h.truncated).toBe(true);
+    expect(h.truncated).toBe(opts.actor ? null : true);
     expect(h.partsLastTime).toBeNull();
   });
 
@@ -1225,13 +1225,34 @@ describe('getShiftHandover', () => {
         { open: [], window: [], projectReply: {} },
         { open: [], window: [], projectReply: { id: 'abc' } },
         { open: [], window: [], permStatus: 403 },
-        { open: [], window: [], permReply: {} },
-        { open: [], window: [], permReply: { projectPermissions: [{ permission: 'EDIT_ISSUES', projects: [10000] }] } },
       ]) {
         const err = await handover(opts).catch((e) => e);
         expect(err).toBeInstanceOf(Error);
         expect(err).not.toBeInstanceOf(InputError);
       }
+    });
+
+    it('a permission-check reply that does not positively grant the project is the same answer as a missing project', async () => {
+      const missing = await handover({ open: [], window: [], projectStatus: 404 }).catch((e) => e);
+      for (const permReply of [
+        {},
+        { projectPermissions: [] },
+        { projectPermissions: null },
+        { projectPermissions: [{ permission: 'EDIT_ISSUES', projects: [10000] }] },
+        { projectPermissions: [{ permission: 'BROWSE_PROJECTS' }] },
+        { projectPermissions: [{ permission: 'BROWSE_PROJECTS', projects: [] }] },
+        { projectPermissions: [{ permission: 'BROWSE_PROJECTS', projects: [99999] }] },
+      ]) {
+        const err = await handover({ open: [], window: [], permReply }).catch((e) => e);
+        expect(err).toBeInstanceOf(InputError);
+        expect(err.message).toBe(missing.message);
+        expect(err.message).toBe(NO_PROJECT);
+      }
+    });
+
+    it('a permission-check reply that lists the project id as granted gives the normal empty text', async () => {
+      const r = await handover({ open: [], window: [], permReply: { projectPermissions: [{ permission: 'BROWSE_PROJECTS', projects: [10000] }] } });
+      expect(r.empty).toBe(true);
     });
 
     it('user mode never makes the project lookup', async () => {
@@ -1300,5 +1321,71 @@ describe('a malformed search reply is a failed read, never an empty result', () 
     const { svc, requestConfluence } = make();
     requestConfluence.mockResolvedValue(ok({ results: [] }));
     expect(await svc.findRepairSop({ assetType: 'forklift', symptom: 'leak' })).toMatchObject({ matches: [] });
+  });
+});
+
+describe('triageTicket when the procedure search cannot be read', () => {
+  const issue = { 'FLEET-9': { id: '9', key: 'FLEET-9', fields: { summary: 'Forklift ASSET-402 hydraulic leak', description: null } } };
+  const triage = (requestConfluence) => make({ requestJira: jiraSite({ issues: issue, search: searchHits.slice(0, 2) }), requestConfluence }).svc.triageTicket({ issueKey: 'FLEET-9' });
+
+  it.each([
+    ['a malformed reply', async () => ok({})],
+    ['a 403 (no Confluence access)', async () => fail(403)],
+    ['a 404', async () => fail(404)],
+    ['a 500', async () => fail(500)],
+  ])('%s keeps the ticket, asset and history and says the search failed, not "no procedure"', async (_n, reply) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const t = await triage(vi.fn(reply));
+    vi.restoreAllMocks();
+    expect(t.history).toMatchObject({ repeatFailure: true, failuresInWindow: 2 });
+    expect(t.asset.id).toBe('ASSET-402');
+    expect(t).toMatchObject({ procedure: null, procedureSearchFailed: true, otherProcedures: [] });
+    expect(t.nextStep).toMatch(/search failed/);
+    expect(t.nextStep).not.toMatch(/No matching procedure/);
+  });
+
+  it('a real empty reply stays "no procedure", without the failed flag', async () => {
+    const t = await triage(vi.fn(async () => ok({ results: [] })));
+    expect(t).not.toHaveProperty('procedureSearchFailed');
+    expect(t.nextStep).toMatch(/No matching procedure/);
+  });
+
+  it('a consent error is still rethrown for the platform', async () => {
+    const consent = Object.assign(new Error('Authentication Required'), { name: 'NEEDS_AUTHENTICATION_ERR' });
+    await expect(triage(vi.fn(async () => { throw consent; }))).rejects.toBe(consent);
+  });
+});
+
+describe('getAssetHistory as the app does not reveal tickets the caller cannot see', () => {
+  const hit = (n) => ({ id: String(1000 + n), key: `HR-${n}`, fields: { summary: 'ASSET-402 x', status: { name: 'Done' }, created: `2026-1${n % 2}-0${1 + (n % 8)}T09:00:00Z` } });
+  const visible = [searchHits[0], searchHits[1]];
+  const read = (hidden, extra = {}) => {
+    const search = [...visible, ...Array.from({ length: hidden }, (_, i) => hit(i))];
+    const requestJira = vi.fn(async (path, init) => {
+      if (path === '/rest/api/3/search/jql') return ok({ issues: search, ...extra });
+      const body = JSON.parse(init.body);
+      return ok({ projectPermissions: body.projectPermissions.map((pp) => ({ permission: pp.permissions[0], issues: pp.issues.filter((id) => ['7', '9'].includes(String(id))) })) });
+    });
+    return make({ requestJira, actor: { accountId: CALLER } }).svc.getAssetHistory({ assetId: 'ASSET-402', currentKey: 'FLEET-9' });
+  };
+
+  it('the answer is the same whether the caller cannot see none or many tickets, even past the search cap', async () => {
+    const none = await read(0);
+    const many = await read(60);
+    expect(many).toEqual(none);
+    expect(many).toMatchObject({ totalTickets: 2, truncated: null });
+    expect(many.note).toMatch(/may be incomplete/);
+  });
+
+  it('a next-page token does not change the answer either', async () => {
+    expect(await read(0, { nextPageToken: 'p2' })).toEqual(await read(0));
+  });
+
+  it('as the user the cut-off flag and figure are unchanged', async () => {
+    const { svc, requestJira } = make();
+    requestJira.mockResolvedValue(ok({ issues: searchHits.slice(0, 2), nextPageToken: 'p2' }));
+    const h = await svc.getAssetHistory({ assetId: 'ASSET-402' });
+    expect(h.truncated).toBe(true);
+    expect(h).not.toHaveProperty('note');
   });
 });
