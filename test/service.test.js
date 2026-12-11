@@ -557,18 +557,29 @@ describe('asset copy of sign-offs', () => {
   const assetKeys = (storage) => [...storage._m.keys()].filter((k) => k.startsWith('asset-signoffs:'));
 
   it('keeps the last 10, newest first, under the normalised asset id, with no procedure title', async () => {
-    const { svc, storage } = make({ requestJira: jiraSite({ issues: issue9 }) });
+    const many = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`FLEET-${i + 1}`, { id: String(10000 + i), key: `FLEET-${i + 1}`, fields: { summary: 'Forklift ASSET-402 leak', description: null } }]));
+    const { svc, storage } = make({ requestJira: jiraSite({ issues: many }) });
     for (let i = 0; i < 12; i++) {
-      await svc.logDiagnosticSignoff(signoff({ assetId: 'asset_402', partsNeeded: [`part-${i}`], sopTitle: 'SOP: Forklift' }));
+      await svc.logDiagnosticSignoff(signoff({ issueKey: `FLEET-${i + 1}`, assetId: 'asset_402', partsNeeded: [`part-${i}`], sopTitle: 'SOP: Forklift' }));
     }
     const kept = await storage.get('asset-signoffs:ASSET-402');
     expect(kept).toHaveLength(10);
     expect(kept.map((e) => e.partsNeeded[0])).toEqual(Array.from({ length: 10 }, (_, i) => `part-${11 - i}`));
-    expect(kept[0]).toEqual({ issueId: '10042', issueKey: 'FLEET-9', signedAt: '2026-12-10T12:00:00.000Z', partsNeeded: ['part-11'] });
+    expect(kept[0]).toEqual({ issueId: '10011', issueKey: 'FLEET-12', signedAt: '2026-12-10T12:00:00.000Z', partsNeeded: ['part-11'] });
     expect(JSON.stringify([...storage._m.entries()].filter(([k]) => k.startsWith('asset-signoffs:')))).not.toContain('sopTitle');
     expect(assetKeys(storage)).toEqual(['asset-signoffs:ASSET-402']);
     // The per-issue audit copy and the comment still carry the procedure title.
-    expect((await storage.get('signoffs:10042'))[0].sopTitle).toBe('SOP: Forklift');
+    expect((await storage.get('signoffs:10011'))[0].sopTitle).toBe('SOP: Forklift');
+  });
+
+  it('holds one slot per ticket: ten sign-offs on one ticket leave other tickets entries in place', async () => {
+    const { svc, storage } = make({ requestJira: jiraSite({ issues: issue9 }) });
+    const others = [7, 8, 6].map((n) => ({ issueId: String(n), issueKey: `FLEET-${n}`, signedAt: '2026-11-17T09:00:00.000Z', partsNeeded: [`P-${n}`] }));
+    storage._m.set('asset-signoffs:ASSET-402', others);
+    for (let i = 0; i < 10; i++) await svc.logDiagnosticSignoff(signoff({ assetId: 'ASSET-402', partsNeeded: [`part-${i}`] }));
+    const kept = await storage.get('asset-signoffs:ASSET-402');
+    expect(kept.map((e) => e.issueKey)).toEqual(['FLEET-9', 'FLEET-7', 'FLEET-8', 'FLEET-6']);
+    expect(kept[0].partsNeeded).toEqual(['part-9']);
   });
 
   it('writes the copy when the asset tag is in the summary', async () => {
@@ -615,11 +626,32 @@ describe('asset copy of sign-offs', () => {
 
   it('stores nothing without a valid asset id, and never builds a key from raw input', async () => {
     const { svc, storage } = make({ requestJira: jiraSite({ issues: issue9 }) });
-    const none = await svc.logDiagnosticSignoff(signoff());
     const odd = await svc.logDiagnosticSignoff(signoff({ assetId: '../signoffs:10042' }));
-    expect(none.assetCopySaved).toBeNull();
     expect(odd.assetCopySaved).toBeNull();
     expect(assetKeys(storage)).toEqual([]);
+  });
+
+  it('with no asset id sent, uses the first tag the ticket names (summary first) and says so', async () => {
+    const { svc, storage } = make({ requestJira: jiraSite({ issues: taggedIn({ summary: 'Towing ASSET-9 and ASSET-402', description: adf('Also UNIT-5') }) }) });
+    const r = await svc.logDiagnosticSignoff(signoff({ partsNeeded: ['P-1'] }));
+    expect(r).toMatchObject({ ok: true, assetCopySaved: true, assetCopyAssetId: 'ASSET-9' });
+    expect(assetKeys(storage)).toEqual(['asset-signoffs:ASSET-9']);
+    expect((await storage.get('asset-signoffs:ASSET-9'))[0].partsNeeded).toEqual(['P-1']);
+  });
+
+  it('with no asset id sent and no tag in the ticket, still succeeds and writes no copy', async () => {
+    const { svc, storage } = make({ requestJira: jiraSite({ issues: taggedIn({ summary: 'Hydraulic leak', description: null }) }) });
+    const r = await svc.logDiagnosticSignoff(signoff({ partsNeeded: ['P-1'] }));
+    expect(r).toMatchObject({ ok: true, auditCopySaved: true, assetCopySaved: null });
+    expect(r.assetCopyAssetId).toBeUndefined();
+    expect(assetKeys(storage)).toEqual([]);
+  });
+
+  it('an explicitly sent id is not replaced by the detected tag', async () => {
+    const { svc, storage } = make({ requestJira: jiraSite({ issues: taggedIn({ summary: 'ASSET-402 towing ASSET-9', description: null }) }) });
+    const r = await svc.logDiagnosticSignoff(signoff({ assetId: 'ASSET-9' }));
+    expect(r.assetCopyAssetId).toBeUndefined();
+    expect(assetKeys(storage)).toEqual(['asset-signoffs:ASSET-9']);
   });
 
   it('reports a failed asset copy without failing the sign-off or repeating the comment', async () => {

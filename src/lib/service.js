@@ -173,8 +173,9 @@ export function createService({ requestJira, requestConfluence, route, storage, 
    * stored sign-off that asked for parts. It discloses another ticket's sign-off, so it is checked on
    * every read: an entry shows only if its source issue is in the asset's own history list, which
    * is already filtered for this caller (as the user by Jira, as the app by the per-caller browse
-   * check). Anything else (empty or truncated list, unknown source, bad stored value, any error)
-   * shows nothing. The key shown is the live one from that list, never the stored key. The ticket
+   * check). When that list is cut off, an entry whose source ticket is in the part that was
+   * returned still shows and one whose source is not hides. Anything else (empty list, unknown
+   * source, bad stored value, any error) shows nothing. The key shown is the live one from that list, never the stored key. The ticket
    * being viewed is skipped by issue id. It never returns the procedure title.
    */
   async function partsUsedLastTime(assetId, issues, currentKey) {
@@ -355,19 +356,25 @@ export function createService({ requestJira, requestConfluence, route, storage, 
     // a failure is reported, never a failed sign-off. The key comes from the normalised asset id.
     // Only an asset the issue itself names (summary or description) gets a copy: the signer can type
     // any asset id, and a copy under someone else's asset would plant or push out its entries.
+    // With no asset id sent (MCP action, Rovo agent) the first tag the ticket names is used, the
+    // same one the panel picks. A ticket holds one slot per asset: its latest sign-off replaces its
+    // earlier one, so repeated sign-offs on one ticket cannot push out other tickets' entries.
     // A lost update when two sign-offs for one asset land together is accepted (DECISIONS.md).
+    const detected = !assetId && !record.assetId ? issue.assetTags[0] ?? null : null;
+    const copyAssetId = record.assetId ?? detected;
     let assetCopySaved = null;
     let assetCopyNote;
-    if (record.assetId && !issue.assetTags.includes(record.assetId)) {
+    if (copyAssetId && !issue.assetTags.includes(copyAssetId)) {
       assetCopySaved = false;
       assetCopyNote = ASSET_COPY_NOT_IN_TICKET;
-    } else if (record.assetId) {
+    } else if (copyAssetId) {
       assetCopySaved = true;
       try {
-        const key = `asset-signoffs:${record.assetId}`;
+        const key = `asset-signoffs:${copyAssetId}`;
         const earlier = await storage.get(key);
         const entry = { issueId: issue.id, issueKey: issue.key, signedAt: record.signedAt, partsNeeded: parts };
-        await storage.set(key, [entry, ...(Array.isArray(earlier) ? earlier : [])].slice(0, MAX_ASSET_SIGNOFFS_KEPT));
+        const others = (Array.isArray(earlier) ? earlier : []).filter((e) => e?.issueId !== issue.id);
+        await storage.set(key, [entry, ...others].slice(0, MAX_ASSET_SIGNOFFS_KEPT));
       } catch (err) {
         assetCopySaved = false;
         console.error(`FieldOps sign-off asset copy not saved: ${err?.name ?? 'Error'}`);
@@ -376,7 +383,7 @@ export function createService({ requestJira, requestConfluence, route, storage, 
 
     const labels = await addSignoffLabels(issue.id, parts.length > 0);
 
-    return { ok: true, issueKey: issue.key, commentId: comment?.id ?? null, signedAt: record.signedAt, stepsRecorded: steps.length, partsRequested: parts, auditCopySaved, assetCopySaved, ...(assetCopyNote && { assetCopyNote }), ...labels };
+    return { ok: true, issueKey: issue.key, commentId: comment?.id ?? null, signedAt: record.signedAt, stepsRecorded: steps.length, partsRequested: parts, auditCopySaved, assetCopySaved, ...(detected && { assetCopyAssetId: detected }), ...(assetCopyNote && { assetCopyNote }), ...labels };
   }
 
   /**

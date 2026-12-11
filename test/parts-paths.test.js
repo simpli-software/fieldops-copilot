@@ -144,3 +144,41 @@ describe('planting through the panel is not readable', () => {
     expect(JSON.stringify([...world.storage._m.entries()].filter(([k]) => k.startsWith('asset-signoffs:')))).not.toContain('PLANTED');
   });
 });
+
+describe.each(['user', 'app'])('sign-off through the MCP action with no asset id, as %s', (mode) => {
+  const signoffJira = (asUser, fields) => vi.fn(async (path) => {
+    if (asUser && mode === 'app') throw needsConsent();
+    if (path.startsWith('/rest/api/3/permissions/check')) return ok({ projectPermissions: [] });
+    if (path.startsWith('/rest/api/3/issue/FLEET-11')) return ok({ id: '11', key: 'FLEET-11', fields });
+    if (path.endsWith('/comment')) return ok({ id: '1' }, 201);
+    return ok(null, 204);
+  });
+  const run = async (fields) => {
+    setWorld({ mode, list: [], stored: [] });
+    world.storage._m.delete('asset-signoffs:ASSET-402');
+    const allow = (asUser) => {
+      const req = signoffJira(asUser, fields);
+      return !asUser ? vi.fn(async (path, init) => (path.startsWith('/rest/api/3/permissions/check')
+        ? ok({ projectPermissions: JSON.parse(init.body).projectPermissions.map((pp) => ({ permission: pp.permissions[0], issues: pp.issues })) })
+        : req(path, init))) : req;
+    };
+    world.requests.user = allow(true);
+    world.requests.app = allow(false);
+    return actions.logDiagnosticSignoff({ issueKey: 'FLEET-11', technician: 'Ana', completedSteps: '["a"]', partsNeeded: 'P-1' }, caller);
+  };
+  const copies = () => [...world.storage._m.keys()].filter((k) => k.startsWith('asset-signoffs:'));
+
+  it('a ticket naming ASSET-402 writes the copy for ASSET-402', async () => {
+    const r = await run({ summary: 'Forklift ASSET-402 leak', description: null });
+    expect(r).toMatchObject({ ok: true, assetCopySaved: true, assetCopyAssetId: 'ASSET-402' });
+    expect(copies()).toEqual(['asset-signoffs:ASSET-402']);
+    expect((await world.storage.get('asset-signoffs:ASSET-402'))[0]).toMatchObject({ issueKey: 'FLEET-11', partsNeeded: ['P-1'] });
+  });
+
+  it('a ticket with no tag writes no copy and still succeeds', async () => {
+    const r = await run({ summary: 'Hydraulic leak', description: null });
+    expect(r).toMatchObject({ ok: true, assetCopySaved: null });
+    expect(r.assetCopyAssetId).toBeUndefined();
+    expect(copies()).toEqual([]);
+  });
+});
