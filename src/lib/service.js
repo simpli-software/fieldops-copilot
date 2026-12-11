@@ -77,11 +77,44 @@ export function createService({ requestJira, requestConfluence, route, storage, 
       }),
       'Permission check',
     );
+    // A reply without the list, or without an entry for a permission asked about, is a failed read
+    // (502), never "nobody may": the callers then fail with an error instead of reporting "not found".
+    const entries = list(data, 'projectPermissions', 'Permission check');
     const granted = permissions.map((p) => {
-      const entry = (data?.projectPermissions ?? []).find((e) => e.permission === p);
-      return new Set((entry?.issues ?? []).map(String));
+      const entry = entries.find((e) => e?.permission === p);
+      if (!entry) throw new HttpError('Permission check', 502);
+      return new Set((entry.issues ?? []).map(String));
     });
     return new Set(issueIds.map(String).filter((id) => granted.every((g) => g.has(id))));
+  }
+
+  /**
+   * Whether the actor may browse a whole project (app mode only). The project id comes from a
+   * project lookup as the app (404, 403 or 400 means no such project, as far as the caller is told).
+   * Request and reply use `projects` (project ids), as in Atlassian's published schema for
+   * POST /rest/api/3/permissions/check. UNVERIFIED on a site: S29. Any other failure throws.
+   */
+  async function canBrowseProject(projectKey) {
+    let project;
+    try {
+      project = await json(await requestJira(route`/rest/api/3/project/${projectKey}`), 'Project lookup');
+    } catch (err) {
+      if (err instanceof HttpError && [400, 403, 404].includes(err.status)) return false;
+      throw err;
+    }
+    const id = String(project?.id ?? '');
+    if (!ID_RE.test(id)) throw new HttpError('Project lookup', 502);
+    const data = await json(
+      await requestJira(route`/rest/api/3/permissions/check`, {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ accountId: actor.accountId, projectPermissions: [{ permissions: ['BROWSE_PROJECTS'], projects: [Number(id)] }] }),
+      }),
+      'Permission check',
+    );
+    const entry = list(data, 'projectPermissions', 'Permission check').find((e) => e?.permission === 'BROWSE_PROJECTS');
+    if (!entry) throw new HttpError('Permission check', 502);
+    return (entry.projects ?? []).map(String).includes(id);
   }
 
   async function canReadPage(pageId) {
@@ -455,8 +488,9 @@ export function createService({ requestJira, requestConfluence, route, storage, 
       const ids = [...new Set([...lists.open, ...lists.window].map((i) => i.id))];
       const allowed = await allowedIssueIds(['BROWSE_PROJECTS'], ids);
       lists = { open: lists.open.filter((i) => allowed.has(i.id)), window: lists.window.filter((i) => allowed.has(i.id)) };
-      // The app has no project-level answer to give for this caller: nothing visible reads as not found.
-      if (lists.open.length + lists.window.length === 0) throw new InputError(NO_PROJECT);
+      // Nothing visible: the caller may still browse an empty project (the normal empty text);
+      // otherwise it reads as a project that does not exist. Fails closed on any error.
+      if (lists.open.length + lists.window.length === 0 && !(await canBrowseProject(projectKey))) throw new InputError(NO_PROJECT);
     }
 
     const signoffs = new Map();
@@ -474,6 +508,8 @@ export function createService({ requestJira, requestConfluence, route, storage, 
       nowMs,
       sinceHours: normaliseSinceHours(sinceHours),
       config: { repeatWindowDays, repeatThreshold },
+      // As the app the cut-off flags are never shown: they would count tickets the caller cannot see.
+      appMode: Boolean(actor),
       open: { issues: lists.open, truncated: open.truncated },
       window: { issues: lists.window, truncated: window.truncated },
       signoffs,
