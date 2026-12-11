@@ -9,7 +9,7 @@ The script has two parts. The Jira panel and the project page come first (0:20 t
 Do this before you hit record.
 
 - Install the app on your test site (see the README, Install and deploy).
-- Enable the four MCP tools for the installation (see the README, Enable the MCP server). Open the panel on one issue and allow access.
+- Enable the five MCP tools for the installation (see the README, Enable the MCP server). Open the panel on one issue and allow access.
 - Open the app's Get started page as a Jira administrator. In "Demo data", type the project key and the space key, and click Load demo data. Write down the forklift and bus ticket keys the result list shows. Click it a second time and check that every row says "Already there".
 - Wait about a minute for Confluence indexing. Open the forklift ticket and check that the SOP card shows.
 - To remove the demo data afterwards, search Jira and Confluence for the label `oldhand-demo` and delete those tickets and the two pages.
