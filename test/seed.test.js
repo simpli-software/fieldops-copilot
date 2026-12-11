@@ -349,6 +349,35 @@ describe('seedDemo record in app storage (search lag)', () => {
     expect(s.store.get(KEYS[1])).toEqual({});
   });
 
+  it('a stored id whose lookup returns HTTP 500 is failed, never treated as gone: no create, comment, label or record write', async () => {
+    let broken = false;
+    const s = site({ fail: (k) => broken && (k === 'iget' || k === 'pget') });
+    await s.api.seedDemo(GOOD);
+    const before = structuredClone([s.store.get(KEYS[0]), s.store.get(KEYS[1])]);
+    const writesBefore = s.writes();
+    const searchesBefore = s.calls.filter(([, k]) => k === 'search' || k === 'psearch').length;
+    const setsBefore = s.storage.set.mock.calls.length;
+    broken = true;
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const r = await s.api.seedDemo(GOOD);
+    log.mockRestore();
+    expect(r.items.map((i) => i.status)).toEqual(Array(6).fill('failed'));
+    expect(s.writes()).toBe(writesBefore);
+    expect(s.storage.set.mock.calls.length).toBe(setsBefore);
+    expect([s.store.get(KEYS[0]), s.store.get(KEYS[1])]).toEqual(before);
+    expect(s.calls.filter(([, k]) => k === 'search' || k === 'psearch').length).toBe(searchesBefore);
+  });
+
+  it('a lower case space key still recognises the stored page (Confluence reports the key in upper case)', async () => {
+    const s = site();
+    const lower = { projectKey: 'FLEET', spaceKey: 'ops' };
+    await s.api.seedDemo(lower);
+    const r = await s.api.seedDemo(lower);
+    expect(s.pages).toHaveLength(2);
+    expect(r.items.filter((i) => i.kind === 'page').map((i) => i.status)).toEqual(['skipped', 'skipped']);
+    expect(s.sent.filter((x) => x.kind === 'pcreate').every((x) => x.body.space.key === 'ops')).toBe(true);
+  });
+
   it('a stored ticket key that is now in another project is dropped and never written to', async () => {
     const s = site();
     await s.api.seedDemo(GOOD);
