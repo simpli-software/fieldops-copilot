@@ -6,11 +6,16 @@ import TestRenderer, { act } from 'react-test-renderer';
 
 let rendered = null;
 const invoke = vi.fn();
+// Every Text that was rendered in any frame, so a wrong intermediate frame is caught.
+const seenText = [];
 
 vi.mock('@forge/bridge', () => ({ invoke: (...a) => invoke(...a) }));
 vi.mock('@forge/react', () => {
   const R = require('react');
-  const stub = (name) => (props) => R.createElement(name, props, props.children ?? props.label ?? null);
+  const stub = (name) => (props) => {
+    if (name === 'Text') seenText.push([].concat(props.children ?? []).filter((c) => typeof c === 'string').join(''));
+    return R.createElement(name, props, props.children ?? props.label ?? null);
+  };
   const names = ['Box', 'Button', 'Checkbox', 'Heading', 'Inline', 'Link', 'LoadingButton', 'Lozenge', 'SectionMessage', 'Spinner', 'Stack', 'Strong', 'Text', 'Textfield'];
   return {
     default: { render: (el) => { rendered = el; } },
@@ -57,7 +62,7 @@ async function mount() {
 }
 
 describe('issue panel', () => {
-  beforeEach(() => { invoke.mockReset(); });
+  beforeEach(() => { invoke.mockReset(); seenText.length = 0; });
 
   it('shows the asset, repeat-failure alert, SOP checklist and sign-off', async () => {
     fakeResolver();
@@ -110,6 +115,22 @@ describe('issue panel', () => {
     expect(invoke).toHaveBeenCalledWith('getAssetHistory', { assetId: 'UNIT-12' });
   });
 
+  it('never shows "No asset tag" on a ticket that has a tag, in any frame', async () => {
+    fakeResolver();
+    const root = await mount();
+    expect(seenText.join('\n')).not.toContain('No asset tag');
+    expect(texts(root)).not.toContain('No asset tag');
+  });
+
+  it('Change opens the field with the current tag in it', async () => {
+    fakeResolver();
+    const root = await mount();
+    const change = byType(root, 'Button').find((b) => b.props.children === 'Change');
+    await act(async () => change.props.onClick());
+    const field = byType(root, 'Textfield').find((t) => t.props.name === 'assetId');
+    expect(field.props.value).toBe('ASSET-402');
+  });
+
   it('flips a tick back and warns when it fails to save', async () => {
     fakeResolver({ setChecklistItem: () => ({ error: 'Invalid checklist item' }) });
     const root = await mount();
@@ -132,16 +153,16 @@ describe('sign-off consequences in the panel', () => {
   const EMPTY = { assetType: 'forklift', symptom: 'hydraulics', cql: 'x', matches: [], nextStep: NEXT };
   const type = (root, name, value) => act(async () => byType(root, 'Textfield').find((t) => t.props.name === name).props.onChange({ target: { value } }));
 
-  it('shows the time between failures and the parts requested on the source ticket as plain text with its key', async () => {
+  it('shows the time between tickets and the parts requested on the source ticket as plain text with its key', async () => {
     fakeResolver({
       getAssetHistory: ({ assetId }) => ({
         assetId, failuresInWindow: 1, windowDays: 90, totalTickets: 2, repeatFailure: false, tickets: [], lastTechnicianNote: null,
-        mtbfText: 'about 12 days between failures',
+        ticketIntervalText: 'about 12 days between tickets',
         partsLastTime: { parts: ['HC-4471-K', '<b>seal</b>'], signedAt: '2026-11-20T09:00:00.000Z', issueKey: 'FLEET-7' },
       }),
     });
     const out = texts(await mount());
-    expect(out).toContain('about 12 days between failures');
+    expect(out).toContain('about 12 days between tickets');
     expect(out).toContain('Parts requested on ","FLEET-7');
     expect(out).not.toContain('last time');
     expect(out).toContain('2026-11-20');
@@ -149,10 +170,10 @@ describe('sign-off consequences in the panel', () => {
   });
 
   it('shows neither line when the history has no figure and no visible parts', async () => {
-    fakeResolver({ getAssetHistory: ({ assetId }) => ({ assetId, failuresInWindow: 1, windowDays: 90, totalTickets: 1, repeatFailure: false, tickets: [], lastTechnicianNote: null, mtbfText: null, partsLastTime: null }) });
+    fakeResolver({ getAssetHistory: ({ assetId }) => ({ assetId, failuresInWindow: 1, windowDays: 90, totalTickets: 1, repeatFailure: false, tickets: [], lastTechnicianNote: null, ticketIntervalText: null, partsLastTime: null }) });
     const out = texts(await mount());
     expect(out).not.toContain('Parts requested on');
-    expect(out).not.toContain('between failures');
+    expect(out).not.toContain('between tickets');
   });
 
   it('offers a search box with a next step when nothing matched, and searches with the two fields', async () => {

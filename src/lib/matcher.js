@@ -387,7 +387,7 @@ export function summariseHistory(issues, nowMs, { currentKey = null, windowDays 
 }
 
 /**
- * Mean days between failures, from ticket created dates in any order. Needs two valid dates;
+ * Mean days between tickets, from ticket created dates in any order. Needs two valid dates;
  * otherwise null. It is the span from the first to the last ticket divided by the gaps, so
  * same-day tickets give a small number (never a division by zero).
  */
@@ -398,15 +398,15 @@ export function meanDaysBetween(createdDates) {
 }
 
 /**
- * "about N days between failures (from T tickets)", or null without a figure. Under a day it says
+ * "about N days between tickets (from T tickets)", or null without a figure. Under a day it says
  * so instead of "0 days". The ticket count is added when given, so the figure is not overstated.
  */
-export function describeMtbf(days, tickets = null) {
+export function describeTicketInterval(days, tickets = null) {
   if (days === null || days === undefined || !Number.isFinite(days)) return null;
   const basis = Number.isSafeInteger(tickets) && tickets > 0 ? ` (from ${tickets} ticket${tickets === 1 ? '' : 's'})` : '';
-  if (days < 1) return `less than a day between failures${basis}`;
+  if (days < 1) return `less than a day between tickets${basis}`;
   const n = Math.round(days);
-  return `about ${n} day${n === 1 ? '' : 's'} between failures${basis}`;
+  return `about ${n} day${n === 1 ? '' : 's'} between tickets${basis}`;
 }
 
 /** Accept an array, a JSON array string, or a comma/newline separated string. */

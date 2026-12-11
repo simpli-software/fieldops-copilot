@@ -338,3 +338,46 @@ describe('shift-handover project key', () => {
     expect((await actions.shiftHandover({ projectKey: 'FLEET' }, caller)).error).toMatch(/Open the Old Hand panel on any Jira issue once/);
   });
 });
+
+describe('triage-ticket: a failed procedure search keeps the access signals of the actions', () => {
+  const res = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
+  const route = (strings, ...vals) => strings.reduce((acc, p, i) => acc + p + (i < vals.length ? encodeURIComponent(vals[i]) : ''), '');
+  const storage = { get: async () => undefined, set: async () => {}, delete: async () => {}, listPrefix: async () => [] };
+  const PAGE = { id: '1', title: 'SOP: Forklift hydraulic leak', body: { storage: { value: '<p>Forklift hydraulic leak. Replace the seal kit.</p>' } }, metadata: { labels: { results: [{ name: 'sop' }] } }, _links: {} };
+  const requestJira = async (path, init) => {
+    if (path.includes('/permissions/check')) {
+      const body = JSON.parse(init.body);
+      return res({ projectPermissions: body.projectPermissions.map((pp) => ({ permission: pp.permissions[0], issues: pp.issues })) });
+    }
+    if (path === '/rest/api/3/search/jql') return res({ issues: [] });
+    return res({ id: '9', key: 'FLEET-9', fields: { summary: 'Forklift ASSET-402 hydraulic leak', description: null } });
+  };
+  const real = (requestConfluence, extra = {}) => createService({ requestJira, requestConfluence, route, storage, now: () => Date.parse('2026-12-10T12:00:00Z'), ...extra });
+  const log = () => vi.spyOn(console, 'error').mockImplementation(() => {});
+
+  it('a 401 from the search as the user still triggers the as-app fallback', async () => {
+    userSvc.triageTicket = real(async () => res({}, 401)).triageTicket;
+    appSvc.triageTicket.mockResolvedValue({ from: 'app' });
+    expect(await actions.triageTicket({ issueKey: 'FLEET-9' }, caller)).toEqual({ from: 'app' });
+    expect(serviceAsAppFor).toHaveBeenCalledWith('acc-2');
+  });
+
+  it.each([401, 403])('a page permission check refused with %s as the app still gives the grant-access reply', async (status) => {
+    userSvc.triageTicket.mockRejectedValue(needsAuth());
+    appSvc.triageTicket = real(async (path) => (path.includes('/permission/check') ? res({}, status) : res({ results: [PAGE] })), { actor: { accountId: 'acc-2' } }).triageTicket;
+    expect((await actions.triageTicket({ issueKey: 'FLEET-9' }, caller)).error).toMatch(/Open the Old Hand panel on any Jira issue once/);
+  });
+
+  it.each([
+    ['a malformed reply', async () => res({})],
+    ['a 404', async () => res({}, 404)],
+    ['a 500', async () => res({}, 500)],
+  ])('%s still gives the history and procedureSearchFailed through the action', async (_n, reply) => {
+    log();
+    userSvc.triageTicket = real(reply).triageTicket;
+    const r = await actions.triageTicket({ issueKey: 'FLEET-9' }, caller);
+    vi.restoreAllMocks();
+    expect(r).toMatchObject({ procedureSearchFailed: true, procedure: null, history: { assetId: 'ASSET-402' } });
+    expect(serviceAsAppFor).not.toHaveBeenCalled();
+  });
+});

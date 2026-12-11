@@ -26,7 +26,7 @@ The panel (`jira:issuePanel`, key `oldhand-panel`) appears on Jira and JSM issue
 
 The panel has three cards.
 
-1. **Asset history.** Shows the last 3 past tickets for the asset, the last technician note, "about N days between failures (from T tickets)" (needs two tickets, and no figure when the history is cut off at 50) and "Parts requested on KEY" with the date. If the asset has the set number of tickets (2 by default, counting the current one) inside the repeat window (90 days by default), a repeat-failure alert shows.
+1. **Asset history.** Shows the last 3 past tickets for the asset, the last technician note, "about N days between tickets (from T tickets)" (needs two tickets, and no figure when the history is cut off at 50) and "Parts requested on KEY" with the date. If the asset has the set number of tickets (2 by default, counting the current one) inside the repeat window (90 days by default), a repeat-failure alert shows.
 2. **Repair SOP.** Shows the matching Confluence SOP. Safety items come first. Steps are checkboxes. Ticks are saved per issue in Forge storage. When nothing matches, a "Search procedures" box takes an equipment type and a symptom and runs the same search; the app never guesses a procedure.
 3. **Sign-off.** Tick the parts from the SOP, add other parts, and type the technician's name. One button posts a structured compliance comment on the ticket. On Jira Service Management it is an internal note, so customers do not see it. The comment has the technician's name, the UTC time, an @mention of the user who submitted it, the asset, the procedure, the completed steps and the parts needed. After the comment, the issue gets the label `oldhand-signed-off` and, if parts were requested, `parts-needed`. Labels are added with the same rights as the person signing off: if they may comment but not edit the issue, the sign-off still stands and the panel says the labels were not added.
 
@@ -67,9 +67,9 @@ A site admin also has to turn the tools on (see [Enable the MCP server](#enable-
 
 ### Fleet health
 
-Every Jira project gets a **Fleet health** page (`jira:projectPage`, key `oldhand-fleet`). It ranks the assets in that project by the number of tickets in the repeat window (90 days by default). Each row shows the asset tag, the ticket count, a repeat-failure flag (same window and threshold as the panel), the most recent ticket (a link and its created date) and the time between failures.
+Every Jira project gets a **Fleet health** page (`jira:projectPage`, key `oldhand-fleet`). It ranks the assets in that project by the number of tickets in the repeat window (90 days by default). Each row shows the asset tag, the ticket count, a repeat-failure flag (same window and threshold as the panel), the most recent ticket (a link and its created date) and the time between tickets.
 
-It reads the newest 100 to 200 tickets of the project in one or two searches, always as the signed-in user, so it counts only tickets that user can see. Asset tags come from each ticket's own summary and description with the prefixes in Settings; a ticket that names two assets counts for both. When the project has more than 200 tickets, the page says it is showing the most recent 200 and gives no time-between-failures figure. It shows at most 50 assets. It never shows ticket text, parts or sign-offs. A project with no tagged tickets shows an empty state that points to the app's Get started page for demo data and prefixes.
+It reads the newest 100 to 200 tickets of the project in one or two searches, always as the signed-in user, so it counts only tickets that user can see. Asset tags come from each ticket's own summary and description with the prefixes in Settings; a ticket that names two assets counts for both. When the project has more than 200 tickets, the page says it is showing the most recent 200 and gives no time-between-tickets figure. It shows at most 50 assets. It never shows ticket text, parts or sign-offs. A project with no tagged tickets shows an empty state that points to the app's Get started page for demo data and prefixes.
 
 ### Automatic triage note
 

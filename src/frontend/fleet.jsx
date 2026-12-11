@@ -14,7 +14,7 @@ async function call(name, payload) {
 }
 
 const head = {
-  cells: ['Asset', 'Tickets in window', 'Repeat failure', 'Latest ticket', 'Time between failures'].map((content) => ({ key: content, content })),
+  cells: ['Asset', 'Tickets in window', 'Repeat failure', 'Latest ticket', 'Time between tickets'].map((content) => ({ key: content, content })),
 };
 
 const toRow = (a) => ({
@@ -24,7 +24,7 @@ const toRow = (a) => ({
     { key: 'count', content: String(a.ticketsInWindow) },
     { key: 'repeat', content: a.repeatFailure ? <Lozenge appearance="removed" isBold>Repeat failure</Lozenge> : <Text>No</Text> },
     { key: 'latest', content: <Text><Link href={`/browse/${a.latestKey}`}>{a.latestKey}</Link> {fmtDate(a.latestCreated)}</Text> },
-    { key: 'mtbf', content: a.mtbfText ?? 'Not enough data' },
+    { key: 'interval', content: a.ticketIntervalText ?? 'Not enough data' },
   ],
 });
 
@@ -52,7 +52,7 @@ function App() {
       <Heading as="h2" size="medium">Fleet health</Heading>
       <Text>Assets in {data.projectKey} ranked by tickets in the last {data.windowDays} days. Repeat failure is {data.threshold} or more.</Text>
       {data.truncated && (
-        <SectionMessage appearance="warning"><Text>Only the most recent {data.ticketsScanned} tickets were read, so counts may be too low and a repeat failure may be missed. The time between failures is not shown.</Text></SectionMessage>
+        <SectionMessage appearance="warning"><Text>Only the most recent {data.ticketsScanned} tickets were read, so counts may be too low and a repeat failure may be missed. The time between tickets is not shown.</Text></SectionMessage>
       )}
       {data.assetsCapped && (
         <SectionMessage appearance="information"><Text>Showing the top {data.assets.length} of {data.totalAssets} assets.</Text></SectionMessage>

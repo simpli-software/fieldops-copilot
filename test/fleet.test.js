@@ -93,12 +93,12 @@ describe('rankAssets', () => {
     expect(r.assets.map((a) => a.assetId)).toEqual(['CR-7']);
   });
 
-  it('gives no time-between-failures figure for a single ticket or truncated data', () => {
+  it('gives no time-between-tickets figure for a single ticket or truncated data', () => {
     const one = rank([t('F-1', 'ASSET-1 a', 5)]);
-    expect(one.assets[0].mtbfText).toBeNull();
+    expect(one.assets[0].ticketIntervalText).toBeNull();
     const two = [t('F-1', 'ASSET-1 a', 5), t('F-2', 'ASSET-1 a', 15)];
-    expect(rank(two).assets[0].mtbfText).toBe('about 10 days between failures (from 2 tickets)');
-    expect(rank(two, { truncated: true }).assets[0].mtbfText).toBeNull();
+    expect(rank(two).assets[0].ticketIntervalText).toBe('about 10 days between tickets (from 2 tickets)');
+    expect(rank(two, { truncated: true }).assets[0].ticketIntervalText).toBeNull();
   });
 
   it('ignores tickets with no valid created date and tickets with no asset tag', () => {
@@ -149,7 +149,7 @@ describe('createFleetApi', () => {
     expect(requestJira).toHaveBeenCalledTimes(2);
     expect(body(requestJira.mock.calls[1]).nextPageToken).toBe('p2');
     expect(r).toMatchObject({ truncated: true, ticketsScanned: MAX_TICKETS });
-    expect(r.assets.every((a) => a.mtbfText === null)).toBe(true);
+    expect(r.assets.every((a) => a.ticketIntervalText === null)).toBe(true);
   });
 
   it('trims a search that returns more than the cap to 200 and marks it truncated', async () => {
@@ -179,7 +179,7 @@ describe('createFleetApi', () => {
     const r = await api.getFleet({ projectKey: 'FLEET' });
     const out = JSON.stringify(r);
     expect(out).not.toMatch(/SECRET|again/);
-    expect(Object.keys(r.assets[0]).sort()).toEqual(['assetId', 'latestCreated', 'latestKey', 'mtbfText', 'repeatFailure', 'ticketsInWindow']);
+    expect(Object.keys(r.assets[0]).sort()).toEqual(['assetId', 'latestCreated', 'latestKey', 'repeatFailure', 'ticketIntervalText', 'ticketsInWindow']);
   });
 
   it('only loads settings from storage', async () => {
@@ -253,5 +253,33 @@ describe('manifest wiring', () => {
     await expect(call(panel, 'getFleet')).rejects.toThrow();
     await expect(call(admin, 'getFleet')).rejects.toThrow();
     expect(getFleet).not.toHaveBeenCalled();
+  });
+});
+
+describe('a malformed search reply is a failed read, never "no assets found"', () => {
+  const bad = [
+    ['no issues', {}],
+    ['issues null', { issues: null }],
+    ['issues an object', { issues: {} }],
+    ['issues a string', { issues: 'x' }],
+    ['an issue without fields', { issues: [{ id: '1', key: 'F-1' }] }],
+    ['an issue without an id', { issues: [{ key: 'F-1', fields: { summary: 's', created: ago(1) } }] }],
+    ['an issue with a bad key', { issues: [{ id: '1', key: 'nope', fields: { summary: 's' } }] }],
+    ['one good and one keyless issue', { issues: [issue('F-1', 'UNIT-1 a', 1), { id: '2', fields: { summary: 's' } }] }],
+  ];
+
+  it.each(bad)('first page with %s rejects as a 502', async (_n, reply) => {
+    const { api } = make([reply]);
+    await expect(api.getFleet({ projectKey: 'FLEET' })).rejects.toMatchObject({ status: 502, message: 'Jira search failed with HTTP 502' });
+  });
+
+  it.each(bad)('second page with %s rejects as a 502', async (_n, reply) => {
+    const { api } = make([{ issues: pageOf(100), nextPageToken: 'p2' }, reply]);
+    await expect(api.getFleet({ projectKey: 'FLEET' })).rejects.toMatchObject({ status: 502 });
+  });
+
+  it('a real empty list is still the normal empty result', async () => {
+    const { api } = make([{ issues: [] }]);
+    expect(await api.getFleet({ projectKey: 'FLEET' })).toMatchObject({ ticketsScanned: 0, assets: [], truncated: false });
   });
 });

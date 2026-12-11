@@ -40,7 +40,7 @@ function AssetBar({ ctx, assetId, onSetAsset }) {
         <Lozenge appearance="inprogress" isBold>{assetId}</Lozenge>
         {ctx.assetType && <Lozenge>{ctx.assetType}</Lozenge>}
         {ctx.symptom && <Lozenge appearance="moved">{ctx.symptom}</Lozenge>}
-        <Button appearance="subtle" spacing="compact" onClick={() => setEditing(true)}>Change</Button>
+        <Button appearance="subtle" spacing="compact" onClick={() => { setDraft(assetId ?? ''); setEditing(true); }}>Change</Button>
       </Inline>
     );
   }
@@ -80,7 +80,7 @@ function HistoryCard({ history }) {
                 {history.failuresInWindow} ticket{history.failuresInWindow === 1 ? '' : 's'} in the last {history.windowDays} days, {history.totalTickets}{history.truncated ? '+' : ''} in total.
               </Text>
             )}
-            {history.mtbfText && <Text>This asset: {history.mtbfText}.</Text>}
+            {history.ticketIntervalText && <Text>This asset: {history.ticketIntervalText}.</Text>}
             {history.partsLastTime && (
               <Text>
                 <Strong>Parts requested on {history.partsLastTime.issueKey}</Strong> ({fmtDate(history.partsLastTime.signedAt)}): {history.partsLastTime.parts.join(', ')}
@@ -235,9 +235,10 @@ function App() {
   useEffect(() => {
     (async () => {
       const c = await call('getContext');
+      // The tag first: each setter after an await renders on its own, and the bar reads both.
+      if (!c.error) setAssetId(c.assetId);
       setCtx(c);
       if (c.error) return;
-      setAssetId(c.assetId);
       // Type and symptom when recognised; otherwise the service searches on the summary's own words.
       setSop(await call('findRepairSop', { assetType: c.assetType ?? '', symptom: c.symptom ?? '', text: c.summary ?? '' }));
     })();
