@@ -43,6 +43,18 @@ describe('settings page', () => {
     expect(field(root, 'repeatWindowDays').props.value).toBe('90');
   });
 
+  it('has the triage note toggle with a line on what is posted and who can read it', async () => {
+    const saveSettings = vi.fn(() => ({ saved: true, config: { ...CONFIG, autoTriage: false } }));
+    const root = await mount({ getSettings: () => ({ config: CONFIG, setup: { confluenceReachable: true } }), saveSettings });
+    const box = root.root.findAll((n) => n.type === 'Checkbox' && n.props.name === 'autoTriage')[0];
+    expect(box.props.label).toBe('Post a triage note on new tickets');
+    expect(box.props.isChecked).toBe(true);
+    expect(text(root)).toContain('Everyone who can see the ticket can read it.');
+    act(() => box.props.onChange({ target: { checked: false } }));
+    await act(async () => button(root, 0).props.onClick());
+    expect(saveSettings).toHaveBeenCalledWith({ config: expect.objectContaining({ autoTriage: false }) });
+  });
+
   it('shows a refusal instead of the form for a non-admin', async () => {
     const root = await mount({ getSettings: () => ({ error: 'Only Jira administrators can view or change FieldOps Copilot settings.' }) });
     expect(text(root)).toContain('Only Jira administrators');

@@ -8,7 +8,8 @@ import { DEFAULT_CONFIG, LABEL_RE, SPACE_RE } from './config.js';
 // The defaults here only fill an omitted argument; the service always passes the stored settings.
 const assetRe = (prefixes) => new RegExp(`\\b(${prefixes.map(escapeRegex).join('|')})[-_ ]?#?(\\d{1,6})\\b`, 'i');
 const ASSET_ID_STRICT_RE = /^[A-Z]{2,10}-\d{1,6}$/;
-const ISSUE_KEY_RE = /^[A-Z][A-Z0-9_]{0,254}-\d{1,10}$/;
+export const PROJECT_KEY_RE = /^[A-Z][A-Z0-9_]{1,9}$/;
+const ISSUE_KEY_RE =/^[A-Z][A-Z0-9_]{0,254}-\d{1,10}$/;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -116,11 +117,17 @@ function escapeRegex(s) {
 /**
  * JQL that finds tickets about the asset: the tag must be in the summary or description.
  * A passing mention in a comment on another asset's ticket does not count as a failure.
+ *
+ * With `projectKey` the search is also limited to that project and to issues without a security
+ * level (the automatic triage note, which anyone who can see the new ticket can read).
  */
-export function buildAssetJql(assetId) {
+export function buildAssetJql(assetId, projectKey = null) {
   const id = normaliseAssetId(assetId);
   if (!id) throw new Error('Invalid asset ID');
-  return `(summary ~ "\\"${id}\\"" OR description ~ "\\"${id}\\"") ORDER BY created DESC`;
+  const tag = `(summary ~ "\\"${id}\\"" OR description ~ "\\"${id}\\"")`;
+  if (projectKey === null) return `${tag} ORDER BY created DESC`;
+  if (!PROJECT_KEY_RE.test(projectKey)) throw new Error('Invalid project key');
+  return `project = "${projectKey}" AND level is EMPTY AND ${tag} ORDER BY created DESC`;
 }
 
 const STOPWORDS = new Set([

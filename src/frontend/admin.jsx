@@ -174,7 +174,8 @@ function App() {
         <Field id="repeatWindowDays" label="Repeat window (days)" help="How far back to look for earlier breakdowns, 7 to 365." error={errors.repeatWindowDays} value={form.repeatWindowDays} onChange={set('repeatWindowDays')} />
         <Field id="repeatThreshold" label="Repeat threshold (tickets)" help="Flag a repeat failure at this many tickets in the window, including the current one, 2 to 10." error={errors.repeatThreshold} value={form.repeatThreshold} onChange={set('repeatThreshold')} />
         <Stack space="space.050">
-          <Checkbox name="autoTriage" value="autoTriage" label="Triage new tickets automatically" isChecked={form.autoTriage} onChange={(e) => set('autoTriage')(e.target.checked)} />
+          <Checkbox name="autoTriage" value="autoTriage" label="Post a triage note on new tickets" isChecked={form.autoTriage} onChange={(e) => set('autoTriage')(e.target.checked)} />
+          <HelperMessage>When a new ticket names an asset that has failed before or has a repair procedure, one internal comment is added with the repeat-failure count, earlier ticket keys from the same project and the procedure. Everyone who can see the ticket can read it.</HelperMessage>
           {errors.autoTriage && <ErrorMessage>{errors.autoTriage}</ErrorMessage>}
         </Stack>
         {message && <SectionMessage appearance={message.appearance}><Text>{message.text}</Text></SectionMessage>}

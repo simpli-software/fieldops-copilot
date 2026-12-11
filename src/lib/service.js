@@ -14,7 +14,7 @@ import {
   isValidIssueKey, normaliseAssetId, normaliseList, parseSop, rankSops, sopQuery, summariseHistory,
 } from './matcher.js';
 import { loadConfig } from './config.js';
-import { buildSignoffAdf, buildSignoffRecord } from './signoff.js';
+import { buildSignoffAdf, buildSignoffRecord, INTERNAL_COMMENT_PROPERTIES } from './signoff.js';
 
 const MAX_SIGNOFFS_KEPT = 20;
 const TECH_MAX = 100;
@@ -294,7 +294,7 @@ export function createService({ requestJira, requestConfluence, route, storage, 
           body: buildSignoffAdf(record),
           // Internal note on Jira Service Management, so customers do not see it.
           // On other Jira projects this is stored as a plain comment property.
-          properties: [{ key: 'sd.public.comment', value: { internal: true } }],
+          properties: INTERNAL_COMMENT_PROPERTIES,
         }),
       }),
       'Posting comment',
