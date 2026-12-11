@@ -223,6 +223,23 @@ Matching is deterministic. The app does not use an AI model.
   - a ticket that names only the equipment ("Forklift not working") gets no procedure, because any pick would be a guess.
 - **Repeat failure.** The asset is flagged when it has 2 or more tickets, including the current one, in the last 90 days.
 
+## Configuration
+
+A Jira administrator sets the app up on the **FieldOps Copilot** page in Jira settings (Apps, or the Get started page for apps). Only Jira administrators can open it or save changes; the app checks this on the server every time. With nothing saved, the app behaves as described in "How matching works".
+
+The page starts with a setup checklist: whether Confluence can be reached (install the app on Confluence too if it cannot), and a reminder to enable the MCP tools in Atlassian Administration.
+
+| Setting | Allowed values | Default |
+|---|---|---|
+| Asset prefixes | 1 to 30 prefixes, each 2 to 10 letters A-Z. Case does not matter. For example `UNIT, CR` finds UNIT-12 and CR-7. | ASSET, UNIT, TRUCK, BUS, VEH, TRL, EQ, GEN, PUMP, FORK, HVAC, CMP |
+| Procedure labels | 1 to 15 labels, each 2 to 40 lower-case letters, digits or hyphens. A Confluence page with one of these labels counts as a repair procedure. | sop, procedure, runbook, manual, checklist, maintenance, repair, work-instruction, troubleshooting |
+| Procedure space key | Optional. Letters and digits (up to 64), or a personal space such as `~abc123`. Only this space is searched. | empty (every space) |
+| Repeat window (days) | Whole number, 7 to 365 | 90 |
+| Repeat threshold (tickets) | Whole number, 2 to 10. Counts the current ticket. | 2 |
+| Automatic triage | On or off. Saved now; used by a later release. | on |
+
+If any field is invalid, the page names the field and saves nothing. Changes apply to the next panel load or MCP call.
+
 ## Permissions and data
 
 | Scope | Why the app needs it |

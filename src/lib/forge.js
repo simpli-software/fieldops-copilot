@@ -5,6 +5,7 @@
 //   checks that user's permissions itself. Used by MCP tools only when asUser has no consent.
 import api, { __getRuntime, route } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';
+import { createAdminApi } from './admin.js';
 import { createService } from './service.js';
 
 const PAGE = 100;
@@ -62,5 +63,15 @@ export function serviceAsAppFor(accountId) {
     route,
     storage,
     actor: { accountId },
+  });
+}
+
+export function adminApiAsUser() {
+  const client = api.asUser();
+  return createAdminApi({
+    requestJira: (path, init) => client.requestJira(path, init),
+    requestConfluence: (path, init) => client.requestConfluence(path, init),
+    route,
+    storage,
   });
 }
