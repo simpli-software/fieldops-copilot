@@ -1,4 +1,7 @@
-# Old Hand
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/wordmark-dark.svg">
+  <img src="docs/brand/wordmark.svg" alt="Old Hand" width="320">
+</picture>
 
 The mechanic who remembers every repair.
 

@@ -16,6 +16,7 @@ modules:
       render: native
       title: Old Hand
       useAsGetStarted: true
+      icon: resource:panel-icon;icon.svg
 
   jira:projectPage:
     - key: oldhand-fleet
@@ -24,6 +25,7 @@ modules:
         function: fleet-resolver
       render: native
       title: Fleet health
+      icon: resource:panel-icon;icon.svg
 
   rovo:mcp:
     - key: oldhand-mcp
@@ -37,6 +39,7 @@ modules:
   rovo:agent:
     - key: oldhand-triage-agent
       name: Old Hand
+      icon: resource:panel-icon;icon.svg
       description: Triages fleet and equipment maintenance tickets from the asset's repair history and the Confluence repair procedure, and records a technician's sign-off after you confirm it.
       conversationStarters:
         - Triage this ticket
