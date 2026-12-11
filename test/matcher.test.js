@@ -133,6 +133,11 @@ describe('parseSop', () => {
     expect(sop.safety[1].id).toBe('s2');
     expect(sop.parts).toEqual(['HC-4471-K', 'HO-AW32-5G']);
   });
+  it('keeps a Parts section out of the steps but still reads its part numbers', () => {
+    const sop = parseSop('<h2>Steps</h2><ol><li>Drain oil</li></ol><h2>Parts</h2><ul><li>Filter P/N OF-22</li></ul><h2>Finish</h2><ol><li>Test run</li></ol>');
+    expect(sop.steps.map((s) => s.text)).toEqual(['Drain oil', 'Test run']);
+    expect(sop.parts).toEqual(['OF-22']);
+  });
   it('handles empty input', () => {
     expect(parseSop('')).toEqual({ safety: [], steps: [], parts: [] });
   });

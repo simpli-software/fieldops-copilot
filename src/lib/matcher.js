@@ -173,9 +173,17 @@ const SAFETY_RE = /\b(safety|lockout|tagout|loto|ppe|warning|caution|danger|de-?
 /** Pull steps, safety items and part numbers out of a Confluence storage-format page. */
 export function parseSop(storageHtml) {
   const html = String(storageHtml ?? '');
-  const items = [...html.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gi)]
-    .map((m) => htmlToText(m[1]).replace(/\s+/g, ' ').trim())
-    .filter(Boolean);
+  // List items under a "Parts"/"Materials" heading are a parts list, not steps.
+  const items = [];
+  let inPartsSection = false;
+  for (const m of html.matchAll(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>|<li[^>]*>([\s\S]*?)<\/li>/gi)) {
+    if (m[1] !== undefined) {
+      inPartsSection = /\b(parts?|materials|consumables)\b/i.test(htmlToText(m[1]));
+      continue;
+    }
+    const t = htmlToText(m[2]).replace(/\s+/g, ' ').trim();
+    if (t && !inPartsSection) items.push(t);
+  }
   const safety = items.filter((t) => SAFETY_RE.test(t));
   const steps = items.filter((t) => !SAFETY_RE.test(t));
   const text = htmlToText(html);
