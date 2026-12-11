@@ -20,7 +20,7 @@ win one category prize and one bonus prize.
 
 ## Status (2026-12-10)
 
-Steps 1 to 5 are built, reviewed and green as a stack of draft pull requests. Nothing is merged
+Steps 1 to 6 are built, reviewed and green as a stack of draft pull requests. Nothing is merged
 or deployed, and nothing has run on a real Atlassian site yet: step 0 is the next gate.
 
 | Step | Pull request | State |
@@ -30,9 +30,9 @@ or deployed, and nothing has run on a real Atlassian site yet: step 0 is the nex
 | 3 Triage note on new tickets | #10 | built, reviewed, re-checked |
 | 4 Rovo agent | #11 | built, reviewed, re-checked |
 | 5 Sign-off with consequences | #12 | built, reviewed, re-checked |
-| 6 Fleet health page | none | not started; cut unless time allows |
+| 6 Fleet health page | #14 | built, reviewed, re-checked |
 
-Review records: `docs/review-pr-a.md` to `docs/review-pr-e.md`. Decisions: `docs/DECISIONS.md`.
+Review records: `docs/review-pr-a.md` to `docs/review-pr-f.md`. Decisions: `docs/DECISIONS.md`.
 
 Changes made during the build that differ from the step text below (the code and
 `docs/DECISIONS.md` are the authority):
@@ -114,6 +114,7 @@ Smoke test. Record each result in `docs/reviews/smoke-test.md`:
 - S22 Parts history: after signing off the demo forklift ticket with a part, a later ticket for the same asset shows "Parts requested on KEY (date)"; a user who cannot see the source ticket does not.
 - S23 A sign-off through the MCP tool and through the Rovo agent feeds the parts history from the ticket's own tag.
 - S24 `app.rovo` metadata: enable it as soon as the CLI accepts it (required from 2027-01-05).
+- S25 Fleet health page: it appears in project navigation, receives the project from the page context, lists ASSET-402 first on the demo project, shows the empty state on a project with no tagged tickets, and loads inside the function limits on a project with 200 long tickets. Record where the context carries the project key (field names only).
 
 Done when: every S item is recorded as pass, or as a fix PR merged into the stack.
 
@@ -250,9 +251,9 @@ tagged tickets shows an empty state that links to Get started.
 
 | By | What |
 |---|---|
-| 12-10 | Steps 1 to 5 built and reviewed (done) |
+| 12-10 | Steps 1 to 6 built and reviewed (done) |
 | 12-13 | Step 0 complete on a real site; fixes from it merged into the stack |
-| 12-15 | Stack merged to `main`; step 6 only if step 0 left nothing open |
+| 12-15 | Stack merged to `main` |
 | 12-17 | Code freeze |
 | 12-18 | Production deploy, clean-site install test, READY CHECK |
 | 12-19 | Video recorded |

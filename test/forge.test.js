@@ -30,7 +30,7 @@ vi.mock('@forge/kvs', () => {
 });
 
 const api = (await import('@forge/api')).default;
-const { adminApiAsUser, invokerAccountId, storage } = await import('../src/lib/forge.js');
+const { adminApiAsUser, fleetApiAsUser, invokerAccountId, storage } = await import('../src/lib/forge.js');
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -71,5 +71,18 @@ describe('adminApiAsUser', () => {
     expect(clients.user.requestConfluence).toHaveBeenCalled();
     expect(clients.app.requestJira).not.toHaveBeenCalled();
     expect(clients.app.requestConfluence).not.toHaveBeenCalled();
+  });
+});
+
+describe('fleetApiAsUser', () => {
+  it('calls Jira as the signed-in user, never as the app', async () => {
+    clients.user.requestJira.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ issues: [] }) });
+    await expect(fleetApiAsUser().getFleet({ projectKey: 'FLEET' })).resolves.toMatchObject({ projectKey: 'FLEET', assets: [] });
+    expect(api.asUser).toHaveBeenCalled();
+    expect(api.asApp).not.toHaveBeenCalled();
+    expect(clients.user.requestJira).toHaveBeenCalledWith('/rest/api/3/search/jql', expect.objectContaining({ method: 'POST' }));
+    expect(clients.app.requestJira).not.toHaveBeenCalled();
+    expect(clients.app.requestConfluence).not.toHaveBeenCalled();
+    expect(clients.user.requestConfluence).not.toHaveBeenCalled();
   });
 });

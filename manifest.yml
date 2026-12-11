@@ -17,6 +17,14 @@ modules:
       title: FieldOps Copilot
       useAsGetStarted: true
 
+  jira:projectPage:
+    - key: fieldops-fleet
+      resource: fleet-ui
+      resolver:
+        function: fleet-resolver
+      render: native
+      title: Fleet health
+
   rovo:mcp:
     - key: fieldops-mcp
       name: FieldOps Copilot MCP
@@ -145,6 +153,8 @@ modules:
       handler: resolvers/index.handler
     - key: admin-resolver
       handler: resolvers/admin.handler
+    - key: fleet-resolver
+      handler: resolvers/fleet.handler
     - key: triage-ticket-fn
       handler: mcp/actions.triageTicket
     - key: get-asset-history-fn
@@ -161,6 +171,8 @@ resources:
     path: src/frontend/index.jsx
   - key: admin-ui
     path: src/frontend/admin.jsx
+  - key: fleet-ui
+    path: src/frontend/fleet.jsx
   - key: panel-icon
     path: assets
 

@@ -8,11 +8,12 @@ Built for Codegeist 2026. Entered in Apps for Specialized Industries, and also i
 
 ## What it does
 
-There are three ways to use it, all backed by the same code:
+There are four ways to use it, all backed by the same code:
 
 1. **Issue panel**: a panel on every Jira and JSM issue (below).
 2. **Rovo agent**: "FieldOps Triage", a chat agent in Rovo that uses the four tools (below).
 3. **MCP tools**: the same four tools for Claude Code and other MCP clients (below).
+4. **Fleet health page**: a page in each Jira project that ranks its assets by repeat failures (below).
 
 ### Issue panel
 
@@ -57,6 +58,12 @@ Access works the same way everywhere: a user only ever sees or changes what Jira
 - The user's identity always comes from the Forge invocation, never from tool inputs. The sign-off comment @mentions the caller.
 
 A site admin also has to turn the tools on (see [Enable the MCP server](#enable-the-mcp-server)). Only the four tools above are exposed.
+
+### Fleet health
+
+Every Jira project gets a **Fleet health** page (`jira:projectPage`, key `fieldops-fleet`). It ranks the assets in that project by the number of tickets in the repeat window (90 days by default). Each row shows the asset tag, the ticket count, a repeat-failure flag (same window and threshold as the panel), the most recent ticket (a link and its created date) and the time between failures.
+
+It reads the newest 100 to 200 tickets of the project in one or two searches, always as the signed-in user, so it counts only tickets that user can see. Asset tags come from each ticket's own summary and description with the prefixes in Settings; a ticket that names two assets counts for both. When the project has more than 200 tickets, the page says it is showing the most recent 200 and gives no time-between-failures figure. It shows at most 50 assets. It never shows ticket text, parts or sign-offs. A project with no tagged tickets shows an empty state that points to the app's Get started page for demo data and prefixes.
 
 ### Automatic triage note
 

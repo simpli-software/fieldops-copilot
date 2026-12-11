@@ -39,13 +39,13 @@ function run(context, fn) {
   }, { rethrowConsent: false });
 }
 
+// Only own properties count: a key that arrives through a prototype is not a supplied key.
+const own = (obj, name) => (obj !== null && typeof obj === 'object' && Object.hasOwn(obj, name) ? obj[name] : undefined);
+
 // The issue key is a choice of which issue to read, never an identity: an explicit input wins, and
 // otherwise the issue open in the Rovo chat (payload.context.jira.issueKey) is used. An empty explicit key
 // counts as not given. Either way it goes
 // through the same key check and the same access enforcement in run().
-// Only own properties count: a key that arrives through a prototype is not a supplied key.
-const own = (obj, name) => (obj !== null && typeof obj === 'object' && Object.hasOwn(obj, name) ? obj[name] : undefined);
-
 function triageIssueKey(payload) {
   const explicit = own(payload, 'issueKey');
   const key = explicit === undefined || explicit === null || explicit === '' ? own(own(own(payload, 'context'), 'jira'), 'issueKey') : explicit;
