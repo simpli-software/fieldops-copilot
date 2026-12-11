@@ -18,6 +18,40 @@ Judged on five equally weighted criteria (official rules, section 6):
 Category: Apps for Specialized Industries. Bonus: Best app with Atlassian MCP. One submission can
 win one category prize and one bonus prize.
 
+## Status (2026-12-10)
+
+Steps 1 to 5 are built, reviewed and green as a stack of draft pull requests. Nothing is merged
+or deployed, and nothing has run on a real Atlassian site yet: step 0 is the next gate.
+
+| Step | Pull request | State |
+|---|---|---|
+| 1 Settings and admin page | #8 | built, reviewed, re-checked |
+| 2 One-click demo data | #9 | built, reviewed, re-checked |
+| 3 Triage note on new tickets | #10 | built, reviewed, re-checked |
+| 4 Rovo agent | #11 | built, reviewed, re-checked |
+| 5 Sign-off with consequences | #12 | built, reviewed, re-checked |
+| 6 Fleet health page | none | not started; cut unless time allows |
+
+Review records: `docs/review-pr-a.md` to `docs/review-pr-e.md`. Decisions: `docs/DECISIONS.md`.
+
+Changes made during the build that differ from the step text below (the code and
+`docs/DECISIONS.md` are the authority):
+
+- Steps 1 and 2: the issue panel and admin resolvers pass the Forge consent error through to the
+  platform, so a first-time user is shown the access prompt. The MCP path keeps its fallback.
+- Step 2: the demo button only ever writes to pages it created (a stored id or the
+  `fieldops-demo` label), and keeps a small record of what it created so a second click does not
+  depend on search, which lags behind new items.
+- Step 3: the note never names or links a Confluence procedure. Page restrictions can be checked
+  but space permissions cannot be mapped to "everyone who can see this ticket", so the note says a
+  matching procedure is available in the panel, which checks each viewer's own access. The
+  restriction check in the step text was removed.
+- Step 5: a sign-off feeds an asset's parts history only when that asset's tag is in the ticket's
+  own summary or description, and an earlier ticket's parts are shown only when that ticket is in
+  the viewer's own history for the asset. The line reads "Parts requested on KEY (date)". The
+  procedure title is not stored per asset. Sign-offs through the MCP tools and the Rovo agent take
+  the asset from the ticket text.
+
 ## Constraints
 
 - Submissions close 2026-12-22 12:00 PT. Judges install from a Forge installation link.
@@ -39,7 +73,15 @@ win one category prize and one bonus prize.
 | A6 | Trigger events are delivered at least once and carry `issue.id` and `issue.key` | UNVERIFIED: smoke test S10. Design is idempotent and re-fetches the issue |
 | A7 | `sd.public.comment` makes a comment internal on JSM and is harmless elsewhere | UNVERIFIED: smoke test S6 |
 | A8 | Rovo passes the open issue as `payload.context.jira.issueKey` to an action | UNVERIFIED: smoke test S11. Only used as a default, never for access |
-| A9 | Creating Confluence pages and labels needs `write:confluence-content` | UNVERIFIED until `forge lint` runs on the new code (the lint names missing scopes) |
+| A9 | Creating Confluence pages and labels needs `write:confluence-content` | PARTLY: the offline lint named it for the label call; full `forge lint` still to run (S1) |
+| A10 | The platform shows the access prompt when a UI resolver lets `NEEDS_AUTHENTICATION_ERR` leave the function, and the frontend `invoke` catch does not hide it | UNVERIFIED: smoke test S12 |
+| A11 | `GET /rest/api/3/mypermissions?permissions=ADMINISTER` returns `havePermission: true` for a site admin under `read:jira-work` | UNVERIFIED: smoke test S13 (endpoint and scope checked against the REST reference) |
+| A12 | The admin page, the panel, the trigger and the MCP actions all read the same app storage | UNVERIFIED: smoke test S14 |
+| A13 | `kvs.set` with `keyPolicy: 'FAIL_IF_EXISTS'` rejects a second write, and the rejection is recognisable | UNVERIFIED: smoke test S17. Unknown storage errors fail closed |
+| A14 | The history search returns `security: null` for issues without a security level | UNVERIFIED: smoke test S18. A missing field fails closed and logs one status line |
+| A15 | The trigger accepts `filter.ignoreSelf`, and the app's own comment does not start another run | UNVERIFIED: smoke test S17 |
+| A16 | An action input marked `required: false` is optional for Rovo and MCP callers | UNVERIFIED: smoke test S20 |
+| A17 | A user who may comment but not edit gets a refusal on the label update, reported as `labelsAdded: false` | UNVERIFIED: smoke test S21 |
 
 ## Step 0: first run on a real site (blocks everything else)
 
@@ -59,6 +101,19 @@ Smoke test. Record each result in `docs/reviews/smoke-test.md`:
 - S9 MCP as a second user with no panel consent: either the app-mode fallback works, or the "open the panel once" message appears. Record which.
 - S10 Create an issue and log (presence only, never values) which identity fields and event fields arrive.
 - S11 In Rovo chat on an issue, an action receives the issue key in `payload.context`.
+- S12 First use as a user who has never opened the app: the panel and the admin page each show the access prompt, not an error. Repeat after an upgrade that adds a scope.
+- S13 Admin page: opens for a site admin, appears under Get started, refuses a non-admin, saves settings, and the panel and MCP tools use the saved prefixes (`CR-7` after adding `CR`).
+- S14 A setting saved on the admin page is seen by the panel, the trigger and an MCP call.
+- S15 Demo data: on a clean project and space, one click creates four tickets and two pages inside the function time limit; a second click right away creates nothing; `/wiki` links open; record what a JSM project with required fields does.
+- S16 A space key typed in a different case still finds the procedures (CQL `space =`).
+- S17 Triage note: creating "Forklift ASSET-402 leaking again" posts one internal note within seconds; an unrelated ticket gets none; delivering the event twice posts one note; the note does not start another run. Record the storage conflict status.
+- S18 Triage note history: the search returns `security: null`; an issue with a security level is not counted; the note is internal on JSM and record how it appears on a software project.
+- S19 Rovo agent: "Triage this ticket" on the demo ticket works without typing the key; record the `(payload, context)` shape (field names only) and that the caller identity is the chat user.
+- S20 `triage-ticket` with no `issueKey` from an MCP client gives the clear error; with one it works.
+- S21 Sign-off: labels are added for a user who may edit; a comment-only user gets the note and `labelsAdded: false`; `labels = parts-needed` finds the ticket.
+- S22 Parts history: after signing off the demo forklift ticket with a part, a later ticket for the same asset shows "Parts requested on KEY (date)"; a user who cannot see the source ticket does not.
+- S23 A sign-off through the MCP tool and through the Rovo agent feeds the parts history from the ticket's own tag.
+- S24 `app.rovo` metadata: enable it as soon as the CLI accepts it (required from 2027-01-05).
 
 Done when: every S item is recorded as pass, or as a fix PR merged into the stack.
 
@@ -195,13 +250,13 @@ tagged tickets shows an empty state that links to Get started.
 
 | By | What |
 |---|---|
-| 12-13 | Step 0 complete |
-| 12-15 | PR A and PR B merged into the stack |
-| 12-16 | PR C |
-| 12-18 | PR D and PR E |
-| 12-19 | Code freeze; PR F only if everything above is done |
-| 12-20 | Production deploy, clean-site install test, READY CHECK |
-| 12-21 | Video recorded, submission entered (one day of slack) |
+| 12-10 | Steps 1 to 5 built and reviewed (done) |
+| 12-13 | Step 0 complete on a real site; fixes from it merged into the stack |
+| 12-15 | Stack merged to `main`; step 6 only if step 0 left nothing open |
+| 12-17 | Code freeze |
+| 12-18 | Production deploy, clean-site install test, READY CHECK |
+| 12-19 | Video recorded |
+| 12-20 | Submission entered (two days of slack) |
 
 ## Needs the site owner
 
