@@ -29,7 +29,7 @@ No other MCP server is needed.
 
 | Tool | Inputs | Returns |
 |---|---|---|
-| `triage-ticket` | `issueKey` | `issue`, `asset` (id, type, symptom), `history`, `procedure`, `otherProcedures` |
+| `triage-ticket` | `issueKey` | `issue`, `asset` (id, type, symptom), `history`, `procedure`, `otherProcedures`, `procedureSearchFailed` (true when Confluence could not be read) |
 | `get-asset-history` | `assetId` (e.g. ASSET-402), optional `issueKey` | past tickets, `failuresInWindow`, `repeatFailure`, `lastTechnicianNote`, `ticketIntervalText`, `partsLastTime` (parts, date, issue key; may be from a later ticket) |
 | `find-repair-sop` | `assetType`, `symptom` | ranked Confluence procedure `matches`, each with `safety`, `steps`, `parts`, `url` |
 | `log-diagnostic-signoff` | `issueKey`, `technician`, `completedSteps`, `partsNeeded` | `ok`, `commentId`, `signedAt`, `labelsAdded` (with `labelsNote` if false) |
@@ -51,7 +51,7 @@ look like `ABC-123`, ask for it.
    `lastTechnicianNote` with its author and issue key. If `ticketIntervalText` is set, add it as one line.
    If `partsLastTime` is set, say which parts were requested, the date and the issue key,
    as a record, not a recommendation. It can be from a later ticket, so do not call it the last time.
-4. **Procedure.** If `procedure` is null, the ticket's wording matched no procedure. Ask the
+4. **Procedure.** If `procedureSearchFailed` is true, the procedure search failed and could not be read: say that plainly, give `nextStep`, keep the history above, and do not say that no procedure exists. Otherwise, if `procedure` is null, the ticket's wording matched no procedure. Ask the
    user for the equipment type and symptom and call `find-repair-sop`. If there is still no
    match, say so and suggest the OEM manual; do not invent a procedure.
    Otherwise show the title and link, the safety items first, then the steps as a numbered

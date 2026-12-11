@@ -28,8 +28,8 @@ const raw = (o = {}) => {
 };
 const issue = (o) => normaliseIssue(raw(o), 'FLEET', PREFIXES);
 const read = (value) => ({ ok: true, value });
-const build = ({ open = [], window = open, signoffs = new Map(), sinceHours = 12, openTruncated = false, windowTruncated = false, config = CONFIG } = {}) =>
-  buildHandover({ projectKey: 'FLEET', nowMs: NOW, sinceHours, config, open: { issues: open, truncated: openTruncated }, window: { issues: window, truncated: windowTruncated }, signoffs });
+const build = ({ open = [], window = open, signoffs = new Map(), sinceHours = 12, openTruncated = false, windowTruncated = false, config = CONFIG, appMode = false } = {}) =>
+  buildHandover({ appMode, projectKey: 'FLEET', nowMs: NOW, sinceHours, config, open: { issues: open, truncated: openTruncated }, window: { issues: window, truncated: windowTruncated }, signoffs });
 const signed = (parts = [], at = ago(2)) => read([{ signedAt: at, partsNeeded: parts, sopTitle: 'SOP: secret title', issueKey: 'OTHER-1' }]);
 
 describe('normaliseSinceHours', () => {
@@ -55,6 +55,13 @@ describe('normaliseIssue', () => {
       null, undefined, 'x', {},
     ];
     for (const b of bad) expect(() => normaliseIssue(b, 'FLEET', PREFIXES)).toThrow(/Jira search failed with HTTP 502/);
+  });
+  it('treats a missing or unparseable created date as a failed read', () => {
+    for (const created of [undefined, null, '', 'not a date']) {
+      const r = raw();
+      r.fields.created = created;
+      expect(() => normaliseIssue(r, 'FLEET', PREFIXES)).toThrow(/Jira search failed with HTTP 502/);
+    }
   });
   it('cuts the summary to 120 characters and keeps only tags from the description', () => {
     const i = normaliseIssue(raw({ summary: `ASSET-402 ${'x'.repeat(300)}`, description: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Also UNIT-12 secret detail' }] }] } }), 'FLEET', PREFIXES);
@@ -93,6 +100,23 @@ describe('buildHandover: an empty project', () => {
     expect(r.inFlight.items).toEqual([]);
     expect(r.sinceLastShift.items).toHaveLength(1);
     expect(r.firstThing).toEqual({ key: null, reason: 'Nothing open that Old Hand tracks.' });
+  });
+});
+
+describe('buildHandover: app mode', () => {
+  it('shows one fixed note and no cut-off flags or counts, whatever the flags passed in', () => {
+    const a = issue({ summary: 'ASSET-1 a' });
+    for (const [o, w] of [[false, false], [true, false], [true, true]]) {
+      const r = build({ open: [a], openTruncated: o, windowTruncated: w, appMode: true });
+      expect(r.note).toBe('Read through the app on your behalf: lists may be incomplete.');
+      expect(r).not.toHaveProperty('truncated');
+      expect(JSON.stringify(r)).not.toMatch(/newest 100|100/);
+    }
+  });
+  it('has neither the note nor a changed shape in user mode', () => {
+    const r = build({ open: [issue()] });
+    expect(r).not.toHaveProperty('note');
+    expect(r.truncated).toEqual({ open: false, window: false });
   });
 });
 
@@ -149,13 +173,22 @@ describe('buildHandover: in flight', () => {
     const signoffs = new Map([[a.id, signed()], [b.id, read(undefined)], [c.id, { ok: false }]]);
     const items = build({ open: [a, b, c, d], signoffs }).inFlight.items;
     expect(items.map((i) => i.signedOff)).toEqual(['yes', 'no', 'not checked', 'not checked']);
-    expect(items[0]).toEqual({ key: a.key, summary: 'ASSET-1 a', assets: ['ASSET-1'], status: 'In Progress', assignee: 'Ana', signedOff: 'yes' });
+    expect(items[0]).toEqual({ key: a.key, summary: 'ASSET-1 a', assets: ['ASSET-1'], assetsMore: 0, status: 'In Progress', assignee: 'Ana', signedOff: 'yes', assetsMore: 0 });
   });
   it('treats a stored value it does not understand as not checked, never as no', () => {
     const a = issue();
     for (const value of ['garbage', 5, { a: 1 }, [null], ['x']]) {
       expect(build({ open: [a], signoffs: new Map([[a.id, read(value)]]) }).inFlight.items[0].signedOff).toBe('not checked');
     }
+  });
+  it('lists at most 5 asset tags per ticket and counts the rest, but still counts all of them for repeat failures', () => {
+    const tags = Array.from({ length: 9 }, (_, i) => `UNIT-${i + 1}`).join(' ');
+    const a = issue({ summary: tags });
+    const b = issue({ summary: 'UNIT-9 again' });
+    const r = build({ open: [a, b] });
+    expect(r.inFlight.items[0].assets).toHaveLength(5);
+    expect(r.inFlight.items[0].assetsMore).toBe(4);
+    expect(r.repeatFailures.items.map((i) => i.assetId)).toEqual(['UNIT-9']);
   });
   it('caps the list at 20 with "and N more" and flags a cut-off search', () => {
     const open = Array.from({ length: 27 }, (_, i) => issue({ created: days(i + 1) }));
@@ -264,11 +297,19 @@ describe('buildHandover: first thing to do', () => {
     expect(r.firstThing.reason).toMatch(/not checked on 1 open ticket\./);
     expect(r.firstThing.reason).not.toMatch(/Nothing open that Old Hand tracks/);
   });
-  it('never skips an unchecked ticket to name a newer one: an unchecked ticket is not a "no"', () => {
+  it('stops at an older ticket whose sign-off is unknown: no newer ticket is named "the oldest with no sign-off"', () => {
     const unread = issue({ created: days(20) });
     const bare = issue({ created: days(1) });
     const r = build({ open: [unread, bare], signoffs: new Map([[unread.id, { ok: false }], [bare.id, read(undefined)]]) });
-    expect(r.firstThing.key).toBe(bare.key);
+    expect(r.firstThing).toEqual({ key: null, reason: 'Nothing could be chosen: the sign-off record was not checked on 1 open ticket.' });
+    // The same walk still names an older ticket that is known to have none, before the unknown one.
+    const known = issue({ created: days(30) });
+    const r2 = build({ open: [known, unread, bare], signoffs: new Map([[known.id, read(undefined)], [unread.id, { ok: false }], [bare.id, read(undefined)]]) });
+    expect(r2.firstThing.key).toBe(known.key);
+    // An unreadable ticket older than a signed-off one also stops the walk.
+    const signedNewer = issue({ created: days(2) });
+    const r3 = build({ open: [unread, signedNewer], signoffs: new Map([[unread.id, { ok: false }], [signedNewer.id, signed()]]) });
+    expect(r3.firstThing.key).toBeNull();
   });
   it('is chosen by structured data only: the same data with different free text gives the same ticket', () => {
     const make = (s1, s2, s3) => {
@@ -311,7 +352,7 @@ describe('buildHandover: what is never returned', () => {
       repeat: Object.keys(r.repeatFailures.items[0]),
       firstThing: Object.keys(r.firstThing),
     }).toEqual({
-      inFlight: ['key', 'summary', 'assets', 'status', 'assignee', 'signedOff'],
+      inFlight: ['key', 'summary', 'assets', 'assetsMore', 'status', 'assignee', 'signedOff'],
       waiting: ['key', 'parts', 'signedAt'],
       since: ['key', 'summary', 'happened', 'at'],
       repeat: ['assetId', 'ticketsInWindow', 'openKeys', 'openKeysMore'],

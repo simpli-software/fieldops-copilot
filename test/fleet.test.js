@@ -93,7 +93,7 @@ describe('rankAssets', () => {
     expect(r.assets.map((a) => a.assetId)).toEqual(['CR-7']);
   });
 
-  it('gives no time-between-failures figure for a single ticket or truncated data', () => {
+  it('gives no time-between-tickets figure for a single ticket or truncated data', () => {
     const one = rank([t('F-1', 'ASSET-1 a', 5)]);
     expect(one.assets[0].ticketIntervalText).toBeNull();
     const two = [t('F-1', 'ASSET-1 a', 5), t('F-2', 'ASSET-1 a', 15)];

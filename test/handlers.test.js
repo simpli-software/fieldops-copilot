@@ -26,7 +26,7 @@ vi.mock('../src/lib/forge.js', () => ({
 const { handler } = await import('../src/resolvers/index.js');
 const actions = await import('../src/mcp/actions.js');
 const { safely } = await import('../src/lib/errors.js');
-const { InputError } = await import('../src/lib/service.js');
+const { InputError, createService } = await import('../src/lib/service.js');
 
 const ctx = { extension: { issue: { key: 'FLEET-9', id: '10042' } } };
 const callResolver = (functionKey, payload) => handler({ call: { functionKey, payload }, context: ctx }, { principal: { accountId: 'acc-1' } });
@@ -333,6 +333,18 @@ describe('shift-handover project key', () => {
     proto.projectKey = 'FLEET';
     await actions.shiftHandover(proto, caller);
     expect(userSvc.getShiftHandover).toHaveBeenCalledWith({ projectKey: 'FLEET', sinceHours: undefined });
+  });
+
+  it('an empty project returns the text that names Load demo data, not an error', async () => {
+    const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+    const route = (strings, ...vals) => strings.reduce((acc, p, i) => acc + p + (i < vals.length ? encodeURIComponent(vals[i]) : ''), '');
+    const storage = { get: async () => undefined, set: async () => {}, delete: async () => {}, listPrefix: async () => [] };
+    const real = createService({ requestJira: async () => ok({ issues: [] }), requestConfluence: async () => ok({}), route, storage, now: () => Date.parse('2026-12-10T12:00:00Z') });
+    userSvc.getShiftHandover = real.getShiftHandover;
+    const r = await actions.shiftHandover({ projectKey: 'FLEET' }, caller);
+    expect(r.error).toBeUndefined();
+    expect(r.empty).toBe(true);
+    expect(r.text).toMatch(/No open tickets were found in FLEET.*Load demo data/);
   });
 
   it('falls back to app mode for the caller only on a consent failure, and refuses without a caller', async () => {

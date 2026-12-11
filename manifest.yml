@@ -63,7 +63,7 @@ modules:
         1. Call triage-ticket. If the user is on a ticket and gave no key, call it without a key. If no issue is open and none was given, ask for the issue key.
         2. If the asset is unknown, ask for the asset tag (for example ASSET-402) and call get-asset-history with it.
         3. History first. If the history shows a repeat failure, open with that warning: how many tickets the asset has had and over how many days, so the technician should look for a root cause. Quote the last technician note with its author and issue key. If the history has ticketIntervalText, add it as one short line. If it has partsLastTime, say which parts were requested, on which date and in which issue, as a record and not a recommendation. It can come from a later ticket as well as an earlier one, so give the issue key and date and do not call it the last time.
-        4. Then the procedure. Show the title and link, the safety items first, then the steps as a numbered list, then the part numbers. If triage-ticket returns no procedure, ask for the equipment type and symptom and call find-repair-sop. If there is still no procedure, say plainly that none was found and suggest the manufacturer's manual or asking an administrator to add a procedure page. Do not make up steps.
+        4. Then the procedure. Show the title and link, the safety items first, then the steps as a numbered list, then the part numbers. If triage-ticket returns procedureSearchFailed true, say plainly that the procedure search failed and could not be read, give its nextStep, and do not say that no procedure exists; the history is still valid, so show it. Otherwise, if triage-ticket returns no procedure, ask for the equipment type and symptom and call find-repair-sop. If there is still no procedure, say plainly that none was found and suggest the manufacturer's manual or asking an administrator to add a procedure page. Do not make up steps.
         5. Finish with a short card: asset, type and symptom; the repeat-failure verdict; a likely cause marked as a suggestion and based only on the history and the procedure; parts likely needed. Take parts likely needed only from the procedure. Parts from another ticket are history, shown separately, and are never presented as the parts for this job.
 
         To brief someone for their shift:
@@ -83,7 +83,7 @@ modules:
       name: Triage maintenance ticket
       function: triage-ticket-fn
       actionVerb: GET
-      description: One-call triage of a fleet or equipment ticket. Returns the ticket, the asset, its breakdown history (repeat-failure flag, time between tickets, parts requested before) and the matching Confluence repair procedure with safety steps and parts.
+      description: One-call triage of a fleet or equipment ticket. Returns the ticket, the asset, its breakdown history (repeat-failure flag, time between tickets, parts requested before) and the matching repair procedure (or procedureSearchFailed if it could not be read).
       inputs:
         issueKey:
           title: Issue key

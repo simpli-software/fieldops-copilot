@@ -1,7 +1,7 @@
 // Fleet health page back end: the assets in one project ranked by tickets in the repeat window.
 // rankAssets is pure. createFleetApi runs as the signed-in user only (Jira enforces what they can
 // see), reads settings and nothing else from storage, and returns tags, counts, flags, the latest
-// ticket's key and date, and the time-between-failures text. Never ticket text.
+// ticket's key and date, and the time-between-tickets text. Never ticket text.
 import { adfToText, describeTicketInterval, extractAssetIds, meanDaysBetween, PROJECT_KEY_RE } from './matcher.js';
 import { loadConfig } from './config.js';
 import { issueList, json, JSON_HEADERS } from './http.js';
@@ -18,7 +18,7 @@ const NO_PROJECT = 'Could not tell which project this page is open in. Open Flee
  * own summary and description; a ticket naming two assets counts for both. Ranked by tickets in
  * the window, then most recent ticket, then tag. `truncated` means the list is only the newest
  * tickets, so counts inside the window can be too low (a repeat flag can be missed) and no
- * time-between-failures figure is given.
+ * time-between-tickets figure is given.
  */
 export function rankAssets(issues, nowMs, { prefixes, windowDays, threshold, truncated = false, maxAssets = MAX_ASSETS }) {
   const since = nowMs - windowDays * DAY_MS;

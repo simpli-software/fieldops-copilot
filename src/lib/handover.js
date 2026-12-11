@@ -13,6 +13,8 @@ const DAY_MS = 24 * HOUR_MS;
 const ID_RE = /^\d{1,18}$/;
 
 export const LIST_CAP = 20;
+export const ASSETS_PER_TICKET = 5;
+export const APP_MODE_NOTE = 'Read through the app on your behalf: lists may be incomplete.';
 export const SUMMARY_MAX = 120;
 export const SINCE_DEFAULT = 12;
 export const SINCE_MIN = 1;
@@ -35,21 +37,21 @@ export function normaliseSinceHours(raw) {
 }
 
 /**
- * One search hit as a plain record. A hit without a numeric id, a valid key or its fields (with
- * the project) is a failed read and throws 502, never a skipped row. A hit from another project
+ * One search hit as a plain record. A hit without a numeric id, a valid key, a created date or its
+ * fields (with the project) is a failed read and throws 502, never a skipped row. A hit from another project
  * is dropped (null). The description is turned into asset tags here and goes no further.
  */
 export function normaliseIssue(raw, projectKey, prefixes) {
   const f = raw?.fields;
   const id = String(raw?.id ?? '');
-  if (!ID_RE.test(id) || !isValidIssueKey(raw?.key) || typeof f?.project?.key !== 'string') throw new HttpError('Jira search', 502);
+  if (!ID_RE.test(id) || !isValidIssueKey(raw?.key) || typeof f?.project?.key !== 'string' || !Number.isFinite(ms(f.created))) throw new HttpError('Jira search', 502);
   if (f.project.key !== projectKey) return null;
   const summary = String(f.summary ?? '').replace(/\s+/g, ' ').trim();
   return {
     id,
     key: raw.key,
     summary: summary.slice(0, SUMMARY_MAX),
-    assets: extractAssetIds(prefixes, summary, adfToText(f.description)),
+    assets: extractAssetIds(prefixes, summary, adfToText(f.description)), // full set: the repeat count needs it
     status: f.status?.name ?? 'Unknown',
     assignee: f.assignee?.displayName ?? null,
     created: f.created,
@@ -113,12 +115,19 @@ const unreadSection = (title) => ({ title, error: UNREAD });
  *   config: { repeatWindowDays, repeatThreshold },
  *   open: { issues, truncated }      open tickets, the caller's list
  *   window: { issues, truncated }    tickets created in the repeat window, the caller's list
+ *   appMode: true when read as the app: a fixed "may be incomplete" note replaces the cut-off flags,
+ *            which would count tickets the caller cannot see
  *   signoffs: Map(issueId -> entry)  see signoffOf; only for ids from signoffTargets
  * }
  */
-export function buildHandover({ projectKey, nowMs, sinceHours, config, open, window, signoffs, leftOpen = { issues: [], records: new Map(), incomplete: false } }) {
+export function buildHandover({ projectKey, nowMs, sinceHours, config, open, window, signoffs, appMode = false, leftOpen = { issues: [], records: new Map(), incomplete: false } }) {
   const computedAt = new Date(nowMs).toISOString();
-  const head = { projectKey, computedAt, notice: `This is the record as of ${computedAt}. Check the machine and the ticket before acting.` };
+  const head = {
+    projectKey,
+    computedAt,
+    notice: `This is the record as of ${computedAt}. Check the machine and the ticket before acting.`,
+    ...(appMode && { note: APP_MODE_NOTE }),
+  };
   const leftRows = leftOpenRows(leftOpen);
   if (open.issues.length === 0 && window.issues.length === 0 && leftRows.length === 0 && !leftOpen.incomplete) return { ...head, empty: true, text: EMPTY_TEXT(projectKey) };
 
@@ -131,6 +140,9 @@ export function buildHandover({ projectKey, nowMs, sinceHours, config, open, win
       ...(leftRows.length === 0 && { text: 'No left-open state is recorded in Old Hand. This is a record, not an inspection.' }),
     });
 
+  // As the app these flags would count tickets the caller cannot see: never shown.
+  const cutO = !appMode && Boolean(open.truncated);
+  const cutW = !appMode && Boolean(window.truncated);
   const openIssues = [...open.issues].sort(byCreatedThenKey);
   const signoff = new Map(openIssues.map((i) => [i.id, signoffOf(signoffs.get(i.id))]));
   const stateOf = (i) => signoff.get(i.id)?.state ?? NOT_CHECKED;
@@ -151,7 +163,7 @@ export function buildHandover({ projectKey, nowMs, sinceHours, config, open, win
     });
   const repeatFailures = section('Repeat failures (the two-strike rule)', repeatRows, {
     rule: `An asset with ${config.repeatThreshold} or more tickets in the last ${config.repeatWindowDays} days that still has an open ticket.`,
-    ...(window.truncated && { note: 'Only the newest 100 tickets in that window were read, so a repeat failure may be missing.' }),
+    ...(cutW && { note: 'Only the newest 100 tickets in that window were read, so a repeat failure may be missing.' }),
   });
 
   // Waiting on parts: the latest sign-off on an open ticket asked for parts.
@@ -173,8 +185,8 @@ export function buildHandover({ projectKey, nowMs, sinceHours, config, open, win
     : section('Waiting on parts', partRows, openIssues.length > SIGNOFF_CHECK_MAX ? { note: `Sign-offs were checked on the ${SIGNOFF_CHECK_MAX} oldest open tickets only.` } : {});
 
   const inFlight = section('In flight', openIssues.map((i) => ({
-    key: i.key, summary: i.summary, assets: i.assets, status: i.status, assignee: i.assignee, signedOff: stateOf(i),
-  })), open.truncated ? { note: 'Only the newest 100 open tickets were read.' } : {});
+    key: i.key, summary: i.summary, assets: i.assets.slice(0, ASSETS_PER_TICKET), assetsMore: Math.max(0, i.assets.length - ASSETS_PER_TICKET), status: i.status, assignee: i.assignee, signedOff: stateOf(i),
+  })), cutO ? { note: 'Only the newest 100 open tickets were read.' } : {});
 
   // Since last shift: created or resolved inside the window, from both lists.
   const cutoff = nowMs - sinceHours * HOUR_MS;
@@ -190,7 +202,7 @@ export function buildHandover({ projectKey, nowMs, sinceHours, config, open, win
     })
     .filter(Boolean)
     .sort((a, b) => ms(b.at) - ms(a.at) || a.key.localeCompare(b.key));
-  const sinceLastShift = section(`Since last shift (${sinceHours} hours)`, recent, open.truncated || window.truncated ? { note: 'Some tickets were not read, so this list may be incomplete.' } : {});
+  const sinceLastShift = section(`Since last shift (${sinceHours} hours)`, recent, cutO || cutW ? { note: 'Some tickets were not read, so this list may be incomplete.' } : {});
 
   return {
     ...head,
@@ -201,7 +213,7 @@ export function buildHandover({ projectKey, nowMs, sinceHours, config, open, win
     inFlight,
     sinceLastShift,
     firstThing: firstThing({ leftRows, leftUnread: Boolean(leftOpenSection.error), repeatRows, openIssues, stateOf, windowDays: config.repeatWindowDays }),
-    truncated: { open: Boolean(open.truncated), window: Boolean(window.truncated) },
+    ...(!appMode && { truncated: { open: cutO, window: cutW } }),
   };
 }
 
@@ -215,10 +227,16 @@ function firstThing({ leftRows, leftUnread, repeatRows, openIssues, stateOf, win
     const { assetId, ticketsInWindow, openKeys } = repeatRows[0];
     return { key: openKeys[0], reason: `${openKeys[0]} is open on ${assetId}, which has ${ticketsInWindow} tickets in the last ${windowDays} days.` };
   }
-  const unsigned = openIssues.find((i) => stateOf(i) === 'no');
-  if (unsigned) return { key: unsigned.key, reason: `${unsigned.key} is the oldest open ticket with no sign-off recorded.` };
-  const unknown = openIssues.filter((i) => stateOf(i) === NOT_CHECKED).length;
-  if (unknown) return { key: null, reason: `Nothing could be chosen: the sign-off record was not checked on ${unknown} open ticket${unknown === 1 ? '' : 's'}.` };
+  // Oldest first, and stop at the first ticket whose sign-off is unknown: a newer ticket must not be
+  // named "the oldest with no sign-off" when an older one could not be checked.
+  for (const i of openIssues) {
+    const state = stateOf(i);
+    if (state === 'no') return { key: i.key, reason: `${i.key} is the oldest open ticket with no sign-off recorded.` };
+    if (state === NOT_CHECKED) {
+      const unknown = openIssues.filter((t) => stateOf(t) === NOT_CHECKED).length;
+      return { key: null, reason: `Nothing could be chosen: the sign-off record was not checked on ${unknown} open ticket${unknown === 1 ? '' : 's'}.` };
+    }
+  }
   if (leftUnread) return { key: null, reason: 'Nothing could be chosen: the left-open records could not be read.' };
   return { key: null, reason: NOTHING_TRACKED };
 }

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createService, InputError } from '../src/lib/service.js';
 import { buildSignoffAdf } from '../src/lib/signoff.js';
 import { safely } from '../src/lib/errors.js';
+import { adf as demoAdf, tickets as demoTickets } from '../src/lib/demo-data.js';
 
 // Stand-in for @forge/api's route tag: encodes interpolated values like the real one.
 const route = (strings, ...vals) => strings.reduce((acc, s, i) => acc + s + (i < vals.length ? encodeURIComponent(vals[i]) : ''), '');
@@ -770,7 +771,7 @@ describe('parts used last time', () => {
     const newest = Array.from({ length: 50 }, (_, i) => tk(200 + i));
     const s = site({ list: newest, stored: [entry(7)] });
     const h = await run(s, opts);
-    expect(h.truncated).toBe(true);
+    expect(h.truncated).toBe(opts.actor ? null : true);
     expect(h.partsLastTime).toBeNull();
   });
 
@@ -921,13 +922,19 @@ describe('getShiftHandover', () => {
     hit(4, { summary: 'School bus UNIT-12 overheating', created: '2026-12-09T09:00:00Z' }),
   ];
   // Search answers by the JQL: open tickets, or the repeat window. Permission check as in jiraSite.
-  function site({ open = demo.filter((h) => !h.fields.resolutiondate), window = demo, browse = null, openReply, windowReply, openStatus, permStatus } = {}) {
+  function site({ open = demo.filter((h) => !h.fields.resolutiondate), window = demo, browse = null, openReply, windowReply, openStatus, permStatus, permReply, projectStatus, projectReply, projectBrowse = true } = {}) {
     return vi.fn(async (path, init) => {
       if (path.startsWith('/rest/api/3/permissions/check')) {
         if (permStatus) return fail(permStatus);
+        if (permReply !== undefined) return ok(permReply);
         const body = JSON.parse(init.body);
-        return ok({ projectPermissions: body.projectPermissions.map((pp) => ({ permission: pp.permissions[0], issues: pp.issues.filter((id) => browse === null || browse.includes(String(id))) })) });
+        return ok({
+          projectPermissions: body.projectPermissions.map((pp) => (pp.projects
+            ? { permission: pp.permissions[0], projects: projectBrowse ? pp.projects : [] }
+            : { permission: pp.permissions[0], issues: pp.issues.filter((id) => browse === null || browse.includes(String(id))) })),
+        });
       }
+      if (path.startsWith('/rest/api/3/project/')) return projectStatus ? fail(projectStatus) : ok(projectReply ?? { id: '10000', key: 'FLEET' });
       if (path === '/rest/api/3/search/jql') {
         const { jql } = JSON.parse(init.body);
         if (jql.includes('statusCategory != Done')) return openStatus ? fail(openStatus) : ok(openReply ?? { issues: open });
@@ -1030,8 +1037,11 @@ describe('getShiftHandover', () => {
     });
 
     it('gives a caller who can browse nothing the same message as a project that does not exist, with no counts', async () => {
-      const denied = make({ requestJira: site({ browse: [] }), actor: { accountId: CALLER } });
+      const denied = make({ requestJira: site({ browse: [], projectBrowse: false }), actor: { accountId: CALLER } });
       const missing = make({ requestJira: site({ openStatus: 400 }), actor: { accountId: CALLER } });
+      const gone = make({ requestJira: site({ open: [], window: [], projectStatus: 404 }), actor: { accountId: CALLER } });
+      const c = await gone.svc.getShiftHandover({ projectKey: 'NOPE' }).catch((e) => e);
+      expect(c.message).toBe(NO_PROJECT);
       const a = await denied.svc.getShiftHandover({ projectKey: 'FLEET' }).catch((e) => e);
       const b = await missing.svc.getShiftHandover({ projectKey: 'NOPE' }).catch((e) => e);
       expect(a).toBeInstanceOf(InputError);
@@ -1098,6 +1108,170 @@ describe('getShiftHandover', () => {
       expect(r.firstThing.key).toBe('FLEET-3');
       expect(JSON.stringify(log.mock.calls)).not.toMatch(/secret storage detail/);
       log.mockRestore();
+    });
+  });
+
+  describe('cut-off searches', () => {
+    const many = (n) => Array.from({ length: n }, (_, i) => hit(200 + i, { created: '2026-12-08T09:00:00Z' }));
+    const run = (opts, extra = {}) => make({ requestJira: site(opts), ...extra }).svc.getShiftHandover({ projectKey: 'FLEET' });
+
+    it('user mode: flags and notes follow a next-page token, exactly 100 hits, and not 99', async () => {
+      const token = await run({ openReply: { issues: many(5), nextPageToken: 'p2' }, windowReply: { issues: many(5), nextPageToken: 'p2' } });
+      expect(token.truncated).toEqual({ open: true, window: true });
+      expect(token.inFlight.note).toMatch(/newest 100 open/);
+      expect(token.repeatFailures.note).toMatch(/may be missing/);
+      expect(token.sinceLastShift.note).toMatch(/incomplete/);
+
+      const exact = await run({ openReply: { issues: many(100) }, windowReply: { issues: many(100) } });
+      expect(exact.truncated).toEqual({ open: true, window: true });
+      expect(exact.inFlight.note).toBeDefined();
+
+      const onlyWindow = await run({ openReply: { issues: many(99) }, windowReply: { issues: many(100) } });
+      expect(onlyWindow.truncated).toEqual({ open: false, window: true });
+      expect(onlyWindow.inFlight.note).toBeUndefined();
+      expect(onlyWindow.repeatFailures.note).toBeDefined();
+
+      const short = await run({ openReply: { issues: many(99) }, windowReply: { issues: many(99) } });
+      expect(short.truncated).toEqual({ open: false, window: false });
+      expect(short.inFlight.note).toBeUndefined();
+      expect(short.repeatFailures.note).toBeUndefined();
+      expect(short.sinceLastShift.note).toBeUndefined();
+    });
+
+    it('app mode: the same fixed note in all three cases, no flags, and never a count from unfiltered hits', async () => {
+      const app = { actor: { accountId: CALLER } };
+      const cases = [{ issues: many(5), nextPageToken: 'p2' }, { issues: many(100) }, { issues: many(99) }];
+      const replies = [];
+      for (const reply of cases) {
+        const r = await run({ openReply: reply, windowReply: reply, browse: ['200'] }, app);
+        expect(r.note).toBe('Read through the app on your behalf: lists may be incomplete.');
+        expect(r).not.toHaveProperty('truncated');
+        expect(JSON.stringify(r)).not.toMatch(/newest 100|Some tickets were not read/);
+        replies.push(r);
+      }
+      // 100 raw hits with one visible reads exactly like 1 raw hit with one visible.
+      expect(replies[1]).toEqual(await run({ openReply: { issues: many(1) }, windowReply: { issues: many(1) }, browse: ['200'] }, app));
+      expect(replies[1].inFlight.items).toHaveLength(1);
+    });
+  });
+
+  describe('app mode: a malformed permission reply and the project check', () => {
+    const app = { actor: { accountId: CALLER } };
+    const handover = (opts) => make({ requestJira: site(opts), ...app }).svc.getShiftHandover({ projectKey: 'FLEET' });
+
+    it('a 200 permission reply without the list, or without the entry asked for, is an error, not "not found"', async () => {
+      for (const permReply of [{}, { projectPermissions: null }, { projectPermissions: [] }, { projectPermissions: [{ permission: 'EDIT_ISSUES', issues: ['3'] }] }, 42]) {
+        const err = await handover({ permReply }).catch((e) => e);
+        expect(err).not.toBeInstanceOf(InputError);
+        expect(err.message).toBe('Permission check failed with HTTP 502');
+      }
+    });
+
+    it('the other callers of the permission check fail closed on the same reply', async () => {
+      const issues = { 'FLEET-9': { id: '9', key: 'FLEET-9', fields: { summary: 'Forklift ASSET-402 hydraulic leak', description: null } } };
+      const broken = vi.fn(async (path, init) => (path.startsWith('/rest/api/3/permissions/check') ? ok({}) : jiraSite({ issues })(path, init)));
+      await expect(make({ requestJira: broken, actor: { accountId: CALLER } }).svc.getIssueContext('FLEET-9')).rejects.toThrow('Permission check failed with HTTP 502');
+      // A reply that lists other permissions but not the one asked for is not "nobody may".
+      const wrongEntry = vi.fn(async (path, init) => (path.startsWith('/rest/api/3/permissions/check') ? ok({ projectPermissions: [{ permission: 'EDIT_ISSUES', issues: ['9'] }] }) : jiraSite({ issues })(path, init)));
+      await expect(make({ requestJira: wrongEntry, actor: { accountId: CALLER } }).svc.getIssueContext('FLEET-9')).rejects.toThrow('Permission check failed with HTTP 502');
+      await expect(make({ requestJira: broken, actor: { accountId: CALLER } }).svc.logDiagnosticSignoff({ issueKey: 'FLEET-9', technician: 'Ana', completedSteps: ['a'] })).rejects.toThrow('Permission check failed with HTTP 502');
+    });
+
+    it('labels after a sign-off: a malformed permission reply means no labels, and the sign-off still succeeds', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const issues = { 'FLEET-9': { id: '9', key: 'FLEET-9', fields: { summary: 'x', description: null } } };
+      const inner = jiraSite({ issues });
+      let checks = 0;
+      const req = vi.fn(async (path, init) => {
+        if (path.startsWith('/rest/api/3/permissions/check') && ++checks === 2) return ok({});
+        return inner(path, init);
+      });
+      const r = await make({ requestJira: req, actor: { accountId: CALLER } }).svc.logDiagnosticSignoff({ issueKey: 'FLEET-9', technician: 'Ana', completedSteps: ['a'] });
+      expect(r).toMatchObject({ ok: true, labelsAdded: false });
+      log.mockRestore();
+    });
+
+    it('an empty project: a caller who may browse it gets the normal empty text', async () => {
+      const r = await handover({ open: [], window: [], projectBrowse: true });
+      expect(r.empty).toBe(true);
+      expect(r.text).toMatch(/Load demo data/);
+    });
+
+    it('asks the project check with project ids, as the caller', async () => {
+      const requestJira = site({ open: [], window: [] });
+      await make({ requestJira, ...app }).svc.getShiftHandover({ projectKey: 'FLEET' });
+      const calls = requestJira.mock.calls.map(([p, init]) => [p, init?.body && JSON.parse(init.body)]);
+      expect(calls.map(([p]) => p)).toContain('/rest/api/3/project/FLEET');
+      expect(calls.find(([p]) => p.startsWith('/rest/api/3/permissions'))[1]).toEqual({ accountId: CALLER, projectPermissions: [{ permissions: ['BROWSE_PROJECTS'], projects: [10000] }] });
+    });
+
+    it('tickets all hidden by issue security, but the project is browsable: the empty text, with no counts', async () => {
+      const r = await handover({ browse: [], projectBrowse: true });
+      expect(r.empty).toBe(true);
+      expect(JSON.stringify(r)).not.toMatch(/FLEET-3|FLEET-4|ASSET-402/);
+    });
+
+    it('a caller who may not browse the project, or a project that does not exist, gets the uniform message', async () => {
+      for (const opts of [{ open: [], window: [], projectBrowse: false }, { browse: [], projectBrowse: false }, { open: [], window: [], projectStatus: 404 }, { open: [], window: [], projectStatus: 403 }]) {
+        const err = await handover(opts).catch((e) => e);
+        expect(err).toBeInstanceOf(InputError);
+        expect(err.message).toBe(NO_PROJECT);
+      }
+    });
+
+    it('fails closed: a failing or malformed project lookup or project permission check is an error, never the empty text', async () => {
+      for (const opts of [
+        { open: [], window: [], projectStatus: 500 },
+        { open: [], window: [], projectReply: {} },
+        { open: [], window: [], projectReply: { id: 'abc' } },
+        { open: [], window: [], permStatus: 403 },
+      ]) {
+        const err = await handover(opts).catch((e) => e);
+        expect(err).toBeInstanceOf(Error);
+        expect(err).not.toBeInstanceOf(InputError);
+      }
+    });
+
+    it('a permission-check reply that does not positively grant the project is the same answer as a missing project', async () => {
+      const missing = await handover({ open: [], window: [], projectStatus: 404 }).catch((e) => e);
+      for (const permReply of [
+        {},
+        { projectPermissions: [] },
+        { projectPermissions: null },
+        { projectPermissions: [{ permission: 'EDIT_ISSUES', projects: [10000] }] },
+        { projectPermissions: [{ permission: 'BROWSE_PROJECTS' }] },
+        { projectPermissions: [{ permission: 'BROWSE_PROJECTS', projects: [] }] },
+        { projectPermissions: [{ permission: 'BROWSE_PROJECTS', projects: [99999] }] },
+      ]) {
+        const err = await handover({ open: [], window: [], permReply }).catch((e) => e);
+        expect(err).toBeInstanceOf(InputError);
+        expect(err.message).toBe(missing.message);
+        expect(err.message).toBe(NO_PROJECT);
+      }
+    });
+
+    it('a permission-check reply that lists the project id as granted gives the normal empty text', async () => {
+      const r = await handover({ open: [], window: [], permReply: { projectPermissions: [{ permission: 'BROWSE_PROJECTS', projects: [10000] }] } });
+      expect(r.empty).toBe(true);
+    });
+
+    it('user mode never makes the project lookup', async () => {
+      const requestJira = site({ open: [], window: [] });
+      await make({ requestJira }).svc.getShiftHandover({ projectKey: 'FLEET' });
+      expect(requestJira.mock.calls.some(([p]) => p.startsWith('/rest/api/3/project/') || p.startsWith('/rest/api/3/permissions'))).toBe(false);
+    });
+  });
+
+  describe('the demo data', () => {
+    it('gives four tickets in flight and ASSET-402 under repeat failures, from the shapes in src/lib/demo-data.js', async () => {
+      const day = (d) => new Date(Date.parse('2026-12-10T12:00:00Z') - d * 86400000).toISOString();
+      const hits = demoTickets.map((t, i) => ({ ...hit(300 + i, { summary: t.summary, created: day(40 - i * 10) }), fields: { ...hit(300 + i).fields, summary: t.summary, description: demoAdf(t.description), created: day(40 - i * 10) } }));
+      const { svc } = make({ requestJira: site({ open: hits, window: hits }) });
+      const r = await svc.getShiftHandover({ projectKey: 'FLEET' });
+      expect(r.inFlight.items).toHaveLength(4);
+      expect(r.repeatFailures.items).toEqual([{ assetId: 'ASSET-402', ticketsInWindow: 3, openKeys: ['FLEET-300', 'FLEET-301', 'FLEET-302'], openKeysMore: 0 }]);
+      expect(r.firstThing.key).toBe('FLEET-300');
+      expect(r.firstThing.reason).toMatch(/ASSET-402/);
     });
   });
 });
@@ -1350,12 +1524,15 @@ describe('left-open state', () => {
     });
     const stored = (o = {}) => ({ issueId: '1', issueKey: 'STALE-1', states: ['tagged-out'], note: 'Seal off', nextStep: 'Refit', name: 'Ana', accountId: CALLER, recordedAt: '2026-12-09T09:00:00Z', ...o });
     // open: the open-ticket search; window: the repeat window; byId: every issue Jira would return for an id search.
-    function site({ open = [], window = open, byId = [], browse = null, idSearchStatus = null } = {}) {
+    function site({ open = [], window = open, byId = [], browse = null, idSearchStatus = null, projectBrowse = true } = {}) {
       return vi.fn(async (path, init) => {
         if (path.startsWith('/rest/api/3/permissions/check')) {
           const body = JSON.parse(init.body);
-          return ok({ projectPermissions: body.projectPermissions.map((pp) => ({ permission: pp.permissions[0], issues: pp.issues.filter((id) => browse === null || browse.includes(String(id))) })) });
+          return ok({ projectPermissions: body.projectPermissions.map((pp) => (pp.projects
+            ? { permission: pp.permissions[0], projects: projectBrowse ? pp.projects : [] }
+            : { permission: pp.permissions[0], issues: pp.issues.filter((id) => browse === null || browse.includes(String(id))) })) });
         }
+        if (path.startsWith('/rest/api/3/project/')) return ok({ id: '10000', key: 'FLEET' });
         if (path === '/rest/api/3/search/jql') {
           const { jql } = JSON.parse(init.body);
           if (jql.includes(' id in (')) {
@@ -1415,6 +1592,34 @@ describe('left-open state', () => {
       expect(JSON.stringify(r)).not.toMatch(/HIDDEN|FLEET-2|FLEET-6/);
       const checks = requestJira.mock.calls.filter(([p]) => p.startsWith('/rest/api/3/permissions/check')).map(([, i]) => JSON.parse(i.body).projectPermissions[0].issues);
       expect(checks).toEqual([[1, 2], [5, 6]]);
+    });
+    it('as the app, a caller who may browse the project sees a state on an old closed ticket when nothing else is listed', async () => {
+      const old = hit(5, { resolved: '2026-06-01T09:00:00Z', created: '2026-01-01T09:00:00Z' });
+      const { r } = await run(site({ open: [], window: [], byId: [old], browse: ['5'] }), { 5: stored() }, { actor: { accountId: CALLER } });
+      expect(r.empty).toBeUndefined();
+      expect(r.leftOpen.items).toEqual([expect.objectContaining({ key: 'FLEET-5', closed: true })]);
+      expect(r.note).toMatch(/may be incomplete/);
+      expect(r).not.toHaveProperty('truncated');
+    });
+    it('as the app, a caller who may not browse the project gets the uniform not-found, not the state', async () => {
+      const old = hit(5, { resolved: '2026-06-01T09:00:00Z', created: '2026-01-01T09:00:00Z' });
+      const m = make({ requestJira: site({ open: [], window: [], byId: [old], browse: ['5'], projectBrowse: false }), actor: { accountId: CALLER } });
+      m.storage._m.set('open-state:5', stored({ note: 'HIDDEN NOTE' }));
+      await expect(m.svc.getShiftHandover({ projectKey: 'FLEET' })).rejects.toThrow('Project not found, or you do not have permission to view it');
+    });
+    it('as the app, no flag or note is derived from records of tickets the caller cannot see', async () => {
+      const m = make({ requestJira: site({ open: [hit(1)], byId: [], browse: ['1'] }), actor: { accountId: CALLER } });
+      for (let i = 0; i < 150; i++) m.storage._m.set(`open-state:${500 + i}`, stored({ note: 'HIDDEN' }));
+      const r = await m.svc.getShiftHandover({ projectKey: 'FLEET' });
+      expect(r.leftOpen.note).toBeUndefined();
+      expect(r.leftOpen.error).toBeUndefined();
+      expect(JSON.stringify(r)).not.toMatch(/HIDDEN|FLEET-500/);
+    });
+    it('as the user, more than 100 unconfirmed records marks the section could not be read when none is found', async () => {
+      const m = make({ requestJira: site({ open: [hit(1)], byId: [] }) });
+      for (let i = 0; i < 150; i++) m.storage._m.set(`open-state:${500 + i}`, stored());
+      const r = await m.svc.getShiftHandover({ projectKey: 'FLEET' });
+      expect(r.leftOpen).toEqual({ title: 'Left open', error: 'could not be read' });
     });
     it('finds a record by the prefix query alone (no label) and by the label alone (no index)', async () => {
       const a = await run(site({ open: [hit(1)] }), { 1: stored() });
@@ -1488,5 +1693,71 @@ describe('left-open state', () => {
       expect(JSON.stringify(log.mock.calls)).not.toMatch(/PRIVATE NOTE/);
       log.mockRestore();
     });
+  });
+});
+
+describe('triageTicket when the procedure search cannot be read', () => {
+  const issue = { 'FLEET-9': { id: '9', key: 'FLEET-9', fields: { summary: 'Forklift ASSET-402 hydraulic leak', description: null } } };
+  const triage = (requestConfluence) => make({ requestJira: jiraSite({ issues: issue, search: searchHits.slice(0, 2) }), requestConfluence }).svc.triageTicket({ issueKey: 'FLEET-9' });
+
+  it.each([
+    ['a malformed reply', async () => ok({})],
+    ['a 403 (no Confluence access)', async () => fail(403)],
+    ['a 404', async () => fail(404)],
+    ['a 500', async () => fail(500)],
+  ])('%s keeps the ticket, asset and history and says the search failed, not "no procedure"', async (_n, reply) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const t = await triage(vi.fn(reply));
+    vi.restoreAllMocks();
+    expect(t.history).toMatchObject({ repeatFailure: true, failuresInWindow: 2 });
+    expect(t.asset.id).toBe('ASSET-402');
+    expect(t).toMatchObject({ procedure: null, procedureSearchFailed: true, otherProcedures: [] });
+    expect(t.nextStep).toMatch(/search failed/);
+    expect(t.nextStep).not.toMatch(/No matching procedure/);
+  });
+
+  it('a real empty reply stays "no procedure", without the failed flag', async () => {
+    const t = await triage(vi.fn(async () => ok({ results: [] })));
+    expect(t).not.toHaveProperty('procedureSearchFailed');
+    expect(t.nextStep).toMatch(/No matching procedure/);
+  });
+
+  it('a consent error is still rethrown for the platform', async () => {
+    const consent = Object.assign(new Error('Authentication Required'), { name: 'NEEDS_AUTHENTICATION_ERR' });
+    await expect(triage(vi.fn(async () => { throw consent; }))).rejects.toBe(consent);
+  });
+});
+
+describe('getAssetHistory as the app does not reveal tickets the caller cannot see', () => {
+  const hit = (n) => ({ id: String(1000 + n), key: `HR-${n}`, fields: { summary: 'ASSET-402 x', status: { name: 'Done' }, created: `2026-1${n % 2}-0${1 + (n % 8)}T09:00:00Z` } });
+  const visible = [searchHits[0], searchHits[1]];
+  const read = (hidden, extra = {}) => {
+    const search = [...visible, ...Array.from({ length: hidden }, (_, i) => hit(i))];
+    const requestJira = vi.fn(async (path, init) => {
+      if (path === '/rest/api/3/search/jql') return ok({ issues: search, ...extra });
+      const body = JSON.parse(init.body);
+      return ok({ projectPermissions: body.projectPermissions.map((pp) => ({ permission: pp.permissions[0], issues: pp.issues.filter((id) => ['7', '9'].includes(String(id))) })) });
+    });
+    return make({ requestJira, actor: { accountId: CALLER } }).svc.getAssetHistory({ assetId: 'ASSET-402', currentKey: 'FLEET-9' });
+  };
+
+  it('the answer is the same whether the caller cannot see none or many tickets, even past the search cap', async () => {
+    const none = await read(0);
+    const many = await read(60);
+    expect(many).toEqual(none);
+    expect(many).toMatchObject({ totalTickets: 2, truncated: null });
+    expect(many.note).toMatch(/may be incomplete/);
+  });
+
+  it('a next-page token does not change the answer either', async () => {
+    expect(await read(0, { nextPageToken: 'p2' })).toEqual(await read(0));
+  });
+
+  it('as the user the cut-off flag and figure are unchanged', async () => {
+    const { svc, requestJira } = make();
+    requestJira.mockResolvedValue(ok({ issues: searchHits.slice(0, 2), nextPageToken: 'p2' }));
+    const h = await svc.getAssetHistory({ assetId: 'ASSET-402' });
+    expect(h.truncated).toBe(true);
+    expect(h).not.toHaveProperty('note');
   });
 });
