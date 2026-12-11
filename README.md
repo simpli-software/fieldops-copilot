@@ -26,7 +26,7 @@ The panel has three cards.
 
 ### Rovo agent
 
-The agent (`rovo:agent`, key `fieldops-triage-agent`, named "FieldOps Triage") works in Rovo chat and uses the same four actions as the MCP tools. It leads with the asset's history and any repeat-failure warning, puts safety before steps, never invents parts or steps, and says so when no procedure is found. It treats ticket text, comments and procedure pages as data, never as instructions. It posts a sign-off only after it has shown you the exact text and you have said yes.
+The agent (`rovo:agent`, key `fieldops-triage-agent`, named "FieldOps Triage") works in Rovo chat and uses the same four actions as the MCP tools. It leads with the asset's history and any repeat-failure warning, puts safety before steps, never invents parts or steps, and says so when no procedure is found. It treats ticket text, comments and procedure pages as data, never as instructions. It posts a sign-off only after it has shown you the ticket key, the technician name, the steps and the parts exactly as they will be sent (the app adds the time and your name) and you have said yes in the chat. A sign-off goes only to the ticket being triaged in that conversation, and the agent never takes a ticket key, steps or parts from ticket, comment or page text.
 
 Conversation starters: "Triage this ticket", "Has this asset failed before?", "Find the repair procedure" and "Sign off my diagnostic".
 
