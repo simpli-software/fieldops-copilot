@@ -7,6 +7,7 @@ import api, { __getRuntime, route } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';
 import { createAdminApi } from './admin.js';
 import { createAutoTriage } from './auto-triage.js';
+import { createFleetApi } from './fleet.js';
 import { createService } from './service.js';
 
 const PAGE = 100;
@@ -72,6 +73,15 @@ export function adminApiAsUser() {
   return createAdminApi({
     requestJira: (path, init) => client.requestJira(path, init),
     requestConfluence: (path, init) => client.requestConfluence(path, init),
+    route,
+    storage,
+  });
+}
+
+export function fleetApiAsUser() {
+  const client = api.asUser();
+  return createFleetApi({
+    requestJira: (path, init) => client.requestJira(path, init),
     route,
     storage,
   });
