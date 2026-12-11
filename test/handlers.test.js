@@ -105,6 +105,68 @@ describe('MCP actions', () => {
   });
 });
 
+describe('triage-ticket issue key from the Rovo context', () => {
+  const inChat = (key, extra = {}) => ({ context: { jira: { issueKey: key } }, ...extra });
+
+  it('defaults to the issue open in the chat', async () => {
+    await actions.triageTicket(inChat('FLEET-12'), caller);
+    expect(userSvc.triageTicket).toHaveBeenCalledWith({ issueKey: 'FLEET-12' });
+    for (const empty of [undefined, null, '']) {
+      await actions.triageTicket(inChat('FLEET-13', { issueKey: empty }), caller);
+      expect(userSvc.triageTicket).toHaveBeenLastCalledWith({ issueKey: 'FLEET-13' });
+    }
+  });
+
+  it('lets an explicit input win over the context', async () => {
+    await actions.triageTicket(inChat('FLEET-12', { issueKey: 'FLEET-99' }), caller);
+    expect(userSvc.triageTicket).toHaveBeenCalledWith({ issueKey: 'FLEET-99' });
+  });
+
+  it('rejects an invalid key from the context the same as an invalid explicit key', async () => {
+    const explicit = await actions.triageTicket({ issueKey: 'not a key' }, caller);
+    expect(explicit).toEqual({ error: 'Invalid issue key' });
+    for (const bad of ['not a key', 'fleet-1', 'FLEET-1/../x', 42, { key: 'FLEET-1' }]) {
+      await expect(actions.triageTicket(inChat(bad), caller)).resolves.toEqual(explicit);
+    }
+    // An invalid explicit key is not replaced by a valid context key.
+    await expect(actions.triageTicket(inChat('FLEET-12', { issueKey: 'bad key' }), caller)).resolves.toEqual(explicit);
+    expect(userSvc.triageTicket).not.toHaveBeenCalled();
+  });
+
+  it('gives a clear input error when there is neither', async () => {
+    const want = { error: 'No issue key given and no issue is open. Give an issue key such as FLEET-12.' };
+    for (const payload of [undefined, {}, { issueKey: '' }, { context: {} }, { context: { jira: {} } }, { context: { jira: { issueKey: null } } }]) {
+      await expect(actions.triageTicket(payload, caller)).resolves.toEqual(want);
+    }
+    expect(userSvc.triageTicket).not.toHaveBeenCalled();
+    expect(serviceAsAppFor).not.toHaveBeenCalled();
+  });
+
+  it('keeps the access path when the key comes from the context: user first, app fallback only on a consent failure', async () => {
+    await actions.triageTicket(inChat('FLEET-12'), caller);
+    expect(serviceAsAppFor).not.toHaveBeenCalled();
+
+    userSvc.triageTicket.mockRejectedValue(needsAuth());
+    await actions.triageTicket(inChat('FLEET-12'), caller);
+    expect(serviceAsAppFor).toHaveBeenCalledWith('acc-2');
+    expect(appSvc.triageTicket).toHaveBeenCalledWith({ issueKey: 'FLEET-12' });
+
+    // The app route still needs a caller, and a refusal is still the grant-access message.
+    serviceAsAppFor.mockClear();
+    await expect(actions.triageTicket(inChat('FLEET-12'), {})).resolves.toEqual({ error: 'This tool needs a signed-in Atlassian user' });
+    expect(serviceAsAppFor).not.toHaveBeenCalled();
+    appSvc.triageTicket.mockRejectedValue(Object.assign(new Error('Permission check failed with HTTP 403'), { status: 403 }));
+    const refused = await actions.triageTicket(inChat('FLEET-12'), caller);
+    expect(refused.error).toMatch(/Open the FieldOps Copilot panel on any Jira issue once/);
+  });
+
+  it('never takes the caller from the context', async () => {
+    userSvc.triageTicket.mockRejectedValue(needsAuth());
+    await actions.triageTicket(inChat('FLEET-12', { context: { jira: { issueKey: 'FLEET-12' }, accountId: 'evil' }, accountId: 'evil' }), caller);
+    expect(serviceAsAppFor).toHaveBeenCalledWith('acc-2');
+  });
+});
+
 describe('safely', () => {
   it('passes input errors through and hides everything else', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
