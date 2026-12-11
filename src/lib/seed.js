@@ -177,7 +177,7 @@ export function createSeeder({ requestJira, requestConfluence, route, storage })
       const res = await requestConfluence(route`/wiki/rest/api/content/${stored}?expand=metadata.labels,space`);
       const page = res.status === 404 ? null : await body(res, 'Page lookup');
       // Current, a page, in this space: anything else is not the app's page (never written to).
-      const ours = page && page.type === 'page' && page.space?.key === spaceKey && page.status === 'current';
+      const ours = page && page.type === 'page' && String(page.space?.key).toLowerCase() === spaceKey.toLowerCase() && page.status === 'current';
       if (!ours) await record.drop(slot);
       else existing = { ...page, id: stored };
     }
