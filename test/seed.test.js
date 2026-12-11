@@ -14,7 +14,7 @@ const consent = () => Object.assign(new Error('Authentication Required'), { name
 // A tiny fake site. `fail(kind)` returns true to make that call return HTTP 500. `lag` makes
 // both searches return nothing (eventual consistency); a GET by id is always exact.
 // `jiraSearch(summary)` / `pageSearch(title)` replace a search answer. `storageFail` breaks storage.
-function site({ admin = true, types = [{ id: '10001', name: 'Task', subtask: false }], fail = () => false, throwOn = () => false, lag = false, jiraSearch = null, pageSearch = null, storageFail = {}, spaces = null, spaceReply = null, pageGetReply, pageCreateReply } = {}) {
+function site({ admin = true, types = [{ id: '10001', name: 'Task', subtask: false }], fail = () => false, throwOn = () => false, lag = false, jiraSearch = null, pageSearch = null, storageFail = {}, spaces = ['OPS', '~abc123'], spaceReply = null, pageGetReply, pageCreateReply } = {}) {
   const issues = []; // { key, summary, labels, comments }
   const pages = []; // { id, title, labels }
   const calls = [];
@@ -60,8 +60,9 @@ function site({ admin = true, types = [{ id: '10001', name: 'Task', subtask: fal
     if (fail(kind)) return res({}, 500);
     if (kind === 'space') {
       if (spaceReply) return res(spaceReply);
-      const key = decodeURIComponent(/keys=([^&]*)/.exec(path)[1]).toUpperCase();
-      return res({ results: spaces && !spaces.includes(key) ? [] : [{ id: `sp-${key}`, key, name: 'A space' }] });
+      // The `keys` filter is case SENSITIVE here, the worst case the reference leaves open.
+      const key = decodeURIComponent(/keys=([^&]*)/.exec(path)[1]);
+      return res({ results: spaces.includes(key) ? [{ id: `sp-${key}`, key, name: 'A space' }] : [] });
     }
     if (kind === 'pget') {
       const id = /pages\/(\d+)/.exec(path)[1];
@@ -620,6 +621,34 @@ describe('seedDemo pages on the current Confluence page API', () => {
     expect(s.pages).toEqual([]);
   });
 
+  it('an unknown lower case key makes two lookups (as typed, then upper case) and creates nothing', async () => {
+    const s = site();
+    const r = await s.api.seedDemo({ ...GOOD, spaceKey: 'nope' });
+    expect(s.sent.filter((c) => c.kind === 'space').map((c) => c.path)).toEqual(['/wiki/api/v2/spaces?keys=nope&limit=250', '/wiki/api/v2/spaces?keys=NOPE&limit=250']);
+    expect(pageItems(r).every((i) => i.status === 'failed' && i.reason.includes('cannot see it'))).toBe(true);
+    expect(s.pages).toEqual([]);
+  });
+
+  it('a lower case key is found on the second lookup; a result whose key differs is never accepted', async () => {
+    const lower = site();
+    await lower.api.seedDemo({ ...GOOD, spaceKey: 'ops' });
+    expect(lower.sent.filter((c) => c.kind === 'space')).toHaveLength(2);
+    expect(lower.pages).toHaveLength(2);
+    const s = site({ spaceReply: { results: [{ id: 'sp-X', key: 'OTHER' }] } });
+    const r = await s.api.seedDemo(GOOD);
+    expect(pageItems(r).every((i) => i.status === 'failed')).toBe(true);
+    expect(s.pages).toEqual([]);
+  });
+
+  it('a 403 on the page create tells the user it is a permission problem', async () => {
+    const s = site();
+    s.requestConfluence.mockImplementationOnce(async () => res({ results: [{ id: 'sp-OPS', key: 'OPS' }] }));
+    s.requestConfluence.mockImplementationOnce(async () => res({ results: [] }));
+    s.requestConfluence.mockImplementationOnce(async () => res({}, 403));
+    const r = await s.api.seedDemo(GOOD);
+    expect(pageItems(r)[0]).toMatchObject({ status: 'failed', reason: expect.stringContaining('HTTP 403: you do not have permission') });
+  });
+
   it('a refused create fails only that page: the other is created and recorded', async () => {
     let n = 0;
     const s = site({ fail: (k) => k === 'pcreate' && ++n === 1 });
@@ -669,8 +698,10 @@ describe('seedDemo pages on the current Confluence page API', () => {
       ['no status', { id: '100', spaceId: 'sp-OPS', labels: { results: [] } }],
       ['no spaceId', { id: '100', status: 'current', labels: { results: [] } }],
       ['a numeric spaceId', { id: '100', status: 'current', spaceId: 5, labels: { results: [] } }],
-      ['no labels', { id: '100', status: 'current', spaceId: 'sp-OPS' }],
       ['labels results null', { id: '100', status: 'current', spaceId: 'sp-OPS', labels: { results: null } }],
+      ['labels results an object', { id: '100', status: 'current', spaceId: 'sp-OPS', labels: { results: {} } }],
+      ['labels a string', { id: '100', status: 'current', spaceId: 'sp-OPS', labels: 'x' }],
+      ['labels null', { id: '100', status: 'current', spaceId: 'sp-OPS', labels: null }],
       ['a null body', null],
     ];
     it.each(getShapes)('page read with %s: that page fails, no create, label or record change', async (_n, reply) => {
@@ -683,8 +714,29 @@ describe('seedDemo pages on the current Confluence page API', () => {
       const r = await again.api.seedDemo(GOOD);
       expect(pageItems(r)[0].status).toBe('failed');
       expect(pageWrites(again)).toEqual([]);
+      expect(again.sent.filter((c) => c.path.includes('/100') && c.kind !== 'pget')).toEqual([]);
+      expect(again.pages.map((p) => p.labels)).toEqual(first.pages.map((p) => p.labels));
       expect(again.store.get(KEY)).toEqual(record);
       expect(again.pages).toHaveLength(2);
+    });
+
+    // A page created whose label call then failed: the next click must add the labels.
+    const allLabels = [...new Set(sops.flatMap((x) => x.labels))];
+    it.each([
+      ['labels absent (no labels on the page)', undefined, 'completed'],
+      ['labels present and empty', { results: [] }, 'completed'],
+      ['labels present with the demo labels', { results: allLabels.map((name) => ({ id: '9', name, prefix: 'global' })) }, 'skipped'],
+    ])('page read with %s', async (_n, labels, status) => {
+      const first = site();
+      await first.api.seedDemo(GOOD);
+      const again = site({ pageGetReply: { id: '100', status: 'current', spaceId: 'sp-OPS', ...(labels && { labels }) } });
+      again.pages.push(...structuredClone(first.pages));
+      for (const [k, v] of first.store) again.store.set(k, structuredClone(v));
+      again.pages.forEach((p) => { p.labels = []; });
+      const r = await again.api.seedDemo(GOOD);
+      expect(pageItems(r).map((i) => i.status)).toEqual([status, status]);
+      expect(again.sent.filter((c) => c.kind === 'label')).toHaveLength(status === 'completed' ? 2 : 0);
+      expect(again.sent.filter((c) => c.kind === 'pcreate')).toEqual([]);
     });
 
     const createShapes = [['no id', {}], ['a non numeric id', { id: 'abc' }], ['an id of null', { id: null }], ['a null body', null]];

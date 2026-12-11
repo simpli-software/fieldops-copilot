@@ -5,10 +5,13 @@
 // record, or the page carries the oldhand-demo label); any other page with the same title is
 // left untouched. Search is eventually consistent, so every item is looked up first by the id in
 // a small record in app storage (a direct GET), then by search. The record holds ids and keys
-// only. Work is bounded. Worst case after the admin check: 24 Jira and Confluence calls
+// only. Work is bounded. Worst case after the admin check: 26 Jira and Confluence calls
 // (1 issue type lookup; per ticket a GET, a search, a create and, for 2 of the 4, a comment;
-// per page a GET, a search, a create and a label call; one space lookup for the pages), plus 2
-// storage reads and at most 12 storage writes. Two invocations at the very same instant can still both create (no lock).
+// per page a GET, a search, a create and a label call; one space lookup for the pages, or two
+// when the key is typed in lower case and the first finds nothing: 25 for a key in upper
+// case), plus 2 storage reads and
+// at most 12 storage writes. Two invocations at the very same instant can still both create
+// (no lock).
 import { adf, DEMO_LABEL, sops, tickets } from './demo-data.js';
 import { SPACE_RE } from './config.js';
 import { isConsentError } from './errors.js';
@@ -18,7 +21,7 @@ import { InputError } from './service.js';
 
 const PROJECT_KEY_RE = /^[A-Z][A-Z0-9_]{1,254}$/;
 const PAGE_ID_RE = /^\d{1,18}$/;
-const NO_SPACE = 'That Confluence space was not found, or you cannot create pages in it. No page was created.';
+const NO_SPACE = 'That Confluence space was not found, or you cannot see it. No page was created.';
 const LEFT_ALONE = 'A page with this title already exists in this space and was not created by Old Hand. It was left unchanged. If this page came from an earlier demo load, add the label oldhand-demo to it and run again.';
 const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/json' };
 
@@ -178,9 +181,15 @@ export function createSeeder({ requestJira, requestConfluence, route, storage })
   }
 
   // The space key as typed, turned into the space id the page calls use. null when no such space.
+  // Whether the reference's `keys` filter is case sensitive is unknown: the key is tried as typed
+  // and, when that finds nothing and the upper case form differs, once more in upper case.
   async function lookupSpace(spaceKey) {
-    const found = await body(await requestConfluence(route`/wiki/api/v2/spaces?keys=${spaceKey}&limit=250`), 'Space lookup');
-    const space = list(found, 'results', 'Space lookup').find((x) => x?.key?.toLowerCase() === spaceKey.toLowerCase());
+    let space;
+    for (const key of new Set([spaceKey, spaceKey.toUpperCase()])) {
+      const found = await body(await requestConfluence(route`/wiki/api/v2/spaces?keys=${key}&limit=250`), 'Space lookup');
+      space = list(found, 'results', 'Space lookup').find((x) => x?.key?.toLowerCase() === spaceKey.toLowerCase());
+      if (space) break;
+    }
     if (!space) return null;
     if (typeof space.id !== 'string' || space.id === '') throw new StatusError('Space lookup', 502);
     return space.id;
@@ -199,7 +208,7 @@ export function createSeeder({ requestJira, requestConfluence, route, storage })
       // the app's page (never written to).
       const ours = page && page.spaceId === space && page.status === 'current';
       if (!ours) await record.drop(slot);
-      else existing = { ...page, id: stored, metadata: { labels: { results: list(page.labels, 'results', 'Page lookup') } } };
+      else existing = { ...page, id: stored, metadata: { labels: { results: page.labels === undefined ? [] : list(page.labels, 'results', 'Page lookup') } } };
     }
     if (!existing) {
       const cql = `space = "${spaceKey}" AND type = page AND title = "${s.title.replace(/"/g, '')}"`;
@@ -269,7 +278,8 @@ export function createSeeder({ requestJira, requestConfluence, route, storage })
     } catch (err) {
       if (isConsentError(err)) throw err;
       console.error(`Old Hand demo data item failed: ${err?.name ?? 'Error'} ${reasonOf(err)}`);
-      return { kind: item.kind, ref: item.ref, title: item.title, status: 'failed', reason: reasonOf(err) };
+      const reason = item.kind === 'page' && err?.status === 403 ? `${reasonOf(err)}: you do not have permission to add pages in this space` : reasonOf(err);
+      return { kind: item.kind, ref: item.ref, title: item.title, status: 'failed', reason };
     }
   }
 

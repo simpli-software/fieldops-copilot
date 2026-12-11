@@ -91,7 +91,23 @@ async function seedTickets() {
   return keys;
 }
 
+// The page create takes a space id, not a key (v2 reference: GET /wiki/api/v2/spaces?keys=).
+// The key is tried as typed, then once in upper case, and the result's key must match it.
+async function spaceIdOf(key) {
+  for (const k of new Set([key, key.toUpperCase()])) {
+    const found = await api('GET', `/wiki/api/v2/spaces?keys=${encodeURIComponent(k)}&limit=250`);
+    if (!Array.isArray(found?.results)) throw new Error('GET /wiki/api/v2/spaces returned an unexpected reply');
+    const space = found.results.find((x) => x?.key?.toLowerCase() === key.toLowerCase());
+    if (space) {
+      if (typeof space.id !== 'string' || space.id === '') throw new Error('GET /wiki/api/v2/spaces returned an unexpected reply');
+      return space.id;
+    }
+  }
+  throw new Error('That Confluence space was not found, or you cannot see it.');
+}
+
 async function seedSops() {
+  let spaceId;
   for (const s of sops) {
     if (dryRun) {
       console.log(`[dry-run] page: ${s.title} [${s.labels.join(', ')}]`);
@@ -103,12 +119,14 @@ async function seedSops() {
       console.log(`skip  page ${found.results[0].id}  ${s.title}`);
       continue;
     }
-    const page = await api('POST', '/wiki/rest/api/content', {
-      type: 'page',
+    spaceId ??= await spaceIdOf(spaceKey);
+    const page = await api('POST', '/wiki/api/v2/pages', {
+      spaceId,
+      status: 'current',
       title: s.title,
-      space: { key: spaceKey },
-      body: { storage: { value: s.body, representation: 'storage' } },
+      body: { representation: 'storage', value: s.body },
     });
+    if (!/^\d{1,18}$/.test(String(page?.id))) throw new Error('POST /wiki/api/v2/pages returned an unexpected reply');
     await api('POST', `/wiki/rest/api/content/${page.id}/label`, s.labels.map((name) => ({ prefix: 'global', name })));
     console.log(`made  page ${page.id}  ${s.title}`);
   }
