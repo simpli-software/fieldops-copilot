@@ -24,11 +24,15 @@ There are four ways to use it, all backed by the same code:
 
 The panel (`jira:issuePanel`, key `oldhand-panel`) appears on Jira and JSM issues. It reads the asset ID from the summary and description. Examples are ASSET-402, UNIT-12, BUS-7, GEN-3 and TRUCK-55. If no asset ID is found, type one and click Load. To switch to another asset, click Change.
 
-The panel has three cards.
+The panel has three cards, a banner at the top and a fourth card for a left-open state.
 
 1. **Asset history.** Shows the last 3 past tickets for the asset, the last technician note, "about N days between tickets (from T tickets)" (needs two tickets, and no figure when the history is cut off at 50) and "Parts requested on KEY" with the date. If the asset has the set number of tickets (2 by default, counting the current one) inside the repeat window (90 days by default), a repeat-failure alert shows.
 2. **Repair SOP.** Shows the matching Confluence SOP. Safety items come first. Steps are checkboxes. Ticks are saved per issue in Forge storage. When nothing matches, a "Search procedures" box takes an equipment type and a symptom and runs the same search; the app never guesses a procedure.
 3. **Sign-off.** Tick the parts from the SOP, add other parts, and type the technician's name. One button posts a structured compliance comment on the ticket. On Jira Service Management it is an internal note, so customers do not see it. The comment has the technician's name, the UTC time, an @mention of the user who submitted it, the asset, the procedure, the completed steps and the parts needed. After the comment, the issue gets the label `oldhand-signed-off` and, if parts were requested, `parts-needed`. Labels are added with the same rights as the person signing off: if they may comment but not edit the issue, the sign-off still stands and the panel says the labels were not added.
+
+4. **Leaving this job unfinished.** Tick one or more fixed states (lockout/tagout still applied; asset disassembled or guards removed; asset tagged out of service; stored energy not released; other), add a short note (300 characters at most), the first thing the next person should do (200 at most) and your name. One button posts an internal comment headed "Old Hand handover note", saves the record and adds the label `oldhand-left-open`. The comment comes first and is the permission check: if Jira refuses it, nothing is stored and no label is touched. If the record cannot be saved after the comment, the panel says so and asks you to record it again (a second comment is fine; a state missing from the handover is not). The label is best effort, with the same rights as the person recording: if they may comment but not edit the issue, the state still stands and the panel says the label was not added. From then on the panel opens with a warning banner showing the states, who declared them and when. "Mark restored" needs a short statement of what was done; it posts a second comment that @mentions who restored it, clears the record and removes the label. A failed clear leaves the record, so the state stays listed. Anyone who may comment on the ticket can mark it restored, and the comment always names them.
+
+   **What it never claims.** Old Hand records what a person declared. It never says an asset is safe or has been inspected. With no record it says "No left-open state is recorded in Old Hand. This is a record, not an inspection." A record that cannot be read says "could not be read", never "none". The panel is the only place that writes it: the agent and the MCP server have no tool that records or clears a state. The shift handover shows every uncleared state as its first section (ticket, states, note, first thing to do, who and when), including a ticket that was closed without clearing it; a state on a ticket you cannot see is never shown.
 
 A parts desk can watch the queue with this JQL:
 
@@ -54,7 +58,7 @@ The Rovo MCP module (`rovo:mcp`, key `oldhand-mcp`, named "Old Hand MCP") expose
 - `get-asset-history` (GET): past breakdown tickets for an asset, the repeat-failure count for the configured window (90 days by default), and the last technician note.
 - `find-repair-sop` (GET): searches Confluence for the procedure that matches an asset type and symptom. Returns steps, the safety checklist and part numbers.
 - `log-diagnostic-signoff` (CREATE): records a sign-off with the completed steps and parts needed, and posts the compliance comment on the issue.
-- `shift-handover` (GET): a read-only brief of one project for the next shift, most critical first: repeat-failure assets that still have an open ticket (the two-strike rule), open tickets waiting on parts, everything in flight with its sign-off as yes, no or not checked, what was created or resolved since the last shift, and the one ticket to look at first. Takes a project key (optional in Rovo chat with a project or an issue open) and `sinceHours` (1 to 72, 12 if left out or not a whole number in range). It is computed from live Jira and stored sign-offs each time and nothing is saved. Every reply carries the time it was computed and a line that it is the record as of that time, so check the machine and the ticket before acting. A part that could not be read says "could not be read", never "none", and a failed search is an error, not an empty brief. It never returns ticket descriptions, comments or procedure titles, nor anything from another project. A project you cannot see gives the same message as one that does not exist, with no counts. Lists show 20 and say "and N more".
+- `shift-handover` (GET): a read-only brief of one project for the next shift, most critical first: every uncleared left-open state (the note and first thing to do are returned as labelled data, written by a person, and never used to choose the first thing to do; a ticket closed without clearing its state is still listed), repeat-failure assets that still have an open ticket (the two-strike rule), open tickets waiting on parts, everything in flight with its sign-off as yes, no or not checked, what was created or resolved since the last shift, and the one ticket to look at first. Takes a project key (optional in Rovo chat with a project or an issue open) and `sinceHours` (1 to 72, 12 if left out or not a whole number in range). It is computed from live Jira and stored sign-offs each time and nothing is saved. Every reply carries the time it was computed and a line that it is the record as of that time, so check the machine and the ticket before acting. A part that could not be read says "could not be read", never "none", and a failed search is an error, not an empty brief. It never returns ticket descriptions, comments or procedure titles, nor anything from another project. A project you cannot see gives the same message as one that does not exist, with no counts. Lists show 20 and say "and N more".
 
 Access works the same way everywhere: a user only ever sees or changes what Jira and Confluence already let them.
 
@@ -306,19 +310,20 @@ If any field is invalid, the page names the field and saves nothing. Changes app
 | Scope | Why the app needs it |
 |---|---|
 | `read:jira-work` | Read issues, comments and asset history. |
-| `write:jira-work` | Post the sign-off comment on the issue and add its labels. |
+| `write:jira-work` | Post the sign-off and handover-note comments on the issue and add or remove its labels. |
 | `read:confluence-content.summary` | Use the Confluence content search endpoint. |
 | `read:confluence-content.all` | Read SOP page bodies for the steps, safety items and part numbers. |
 | `read:confluence-content.permission` | Check that an MCP caller can read a page before returning it. |
 | `search:confluence` | Run CQL searches to find SOP pages. |
 | `write:confluence-content` | Create the two demo pages and add their labels (Load demo data button only). |
-| `storage:app` | Save checklist ticks and sign-off records in Forge storage. |
+| `storage:app` | Save checklist ticks, sign-off records and left-open records in Forge storage. |
 
 What is stored, per issue, in Forge storage:
 
 - the checklist ticks, keyed by issue ID, SOP page ID and a hash of the step text (so an edited page never moves a tick to a different step),
 - an audit copy of the last 20 sign-offs (technician name, submitting user's account ID, steps, parts, time),
 - a copy of the last 10 sign-offs per asset, only for assets the ticket names (issue ID and key, time, parts; no procedure title), used for "Parts requested on KEY".
+- a left-open record per issue (`open-state:<issue ID>`): the states ticked, the note, the first thing to do, the name typed, the account ID of the user from the Forge context and the time. It is deleted by "Mark restored". The shift handover reads these records, and shows one only for a ticket you are allowed to see.
 - a small record of the demo data the button created (Jira issue keys and Confluence page IDs only, one entry per demo item), so a second click finds them even while search lags.
 
 The app has no external egress. It calls Jira, Confluence and Forge storage only.
@@ -334,6 +339,7 @@ Project layout:
 - `src/lib/matcher.js`: deterministic matching.
 - `src/lib/service.js`: shared Jira, Confluence and storage logic.
 - `src/lib/signoff.js`: builds the sign-off comment and the triage note.
+- `src/lib/open-state.js`: the left-open state (validation, record, comments). `src/frontend/protocol-cards.jsx`: its banner and card.
 - `src/lib/auto-triage.js`, `src/triggers/issue-created.js`: the automatic triage note, run by the issue-created trigger.
 - `src/lib/seed.js`, `src/lib/demo-data.js`: the demo data button's back end and the demo content. `scripts/seed-demo.mjs`: the same seed from the command line.
 - `scripts/lint-offline.mjs`: offline manifest lint, run by `npm run gate`.

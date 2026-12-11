@@ -40,4 +40,25 @@ resolver.define('signOff', ({ payload, context }) =>
   ),
 );
 
+// Left-open state. The issue and the person come from the Forge context only; the payload carries
+// the form fields and nothing that selects a target or an identity.
+resolver.define('getOpenState', ({ context }) => safely(() => serviceAsUser().getOpenState(issueOf(context).id)));
+
+resolver.define('recordOpenState', ({ payload, context }) =>
+  safely(() =>
+    serviceAsUser().recordOpenState({
+      issueKey: issueOf(context).key,
+      states: payload?.states,
+      note: payload?.note,
+      nextStep: payload?.nextStep,
+      name: payload?.name,
+      actorAccountId: context?.accountId ?? null,
+    }),
+  ),
+);
+
+resolver.define('clearOpenState', ({ payload, context }) =>
+  safely(() => serviceAsUser().clearOpenState({ issueKey: issueOf(context).key, reason: payload?.reason, actorAccountId: context?.accountId ?? null })),
+);
+
 export const handler = resolver.getDefinitions();

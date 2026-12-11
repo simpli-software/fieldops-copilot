@@ -4,6 +4,7 @@ import ForgeReconciler, {
   Stack, Strong, Text, Textfield, xcss,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { LeaveOpenCard, OpenStateBanner, useOpenState } from './protocol-cards.jsx';
 
 const card = xcss({
   borderColor: 'color.border',
@@ -230,6 +231,7 @@ function App() {
   const [sop, setSop] = useState(null);
   const [checked, setChecked] = useState({});
   const [tickError, setTickError] = useState(null);
+  const openState = useOpenState();
   const pageId = sop?.matches?.[0]?.id ?? null;
 
   useEffect(() => {
@@ -285,11 +287,13 @@ function App() {
 
   return (
     <Stack space="space.200">
+      <OpenStateBanner state={openState} />
       <AssetBar ctx={ctx} assetId={assetId} onSetAsset={setAssetId} />
       {assetId && <HistoryCard history={history} />}
       <SopCard sop={sop} checked={checked} onToggle={toggle} onSearch={searchProcedures} />
       {tickError && <SectionMessage appearance="warning"><Text>Tick not saved: {tickError}</Text></SectionMessage>}
       <SignoffCard ctxAsset={assetId} sop={sop} checked={checked} />
+      <LeaveOpenCard state={openState} />
     </Stack>
   );
 }
