@@ -16,8 +16,8 @@ Built for Codegeist 2026. Entered in Apps for Specialized Industries, and also i
 There are four ways to use it, all backed by the same code:
 
 1. **Issue panel**: a panel on every Jira and JSM issue (below).
-2. **Rovo agent**: "Old Hand", a chat agent in Rovo that uses the four tools (below).
-3. **MCP tools**: the same four tools for Claude Code and other MCP clients (below).
+2. **Rovo agent**: "Old Hand", a chat agent in Rovo that uses the five tools (below).
+3. **MCP tools**: the same five tools for Claude Code and other MCP clients (below).
 4. **Fleet health page**: a page in each Jira project that ranks its assets by repeat failures (below).
 
 ### Issue panel
@@ -40,20 +40,21 @@ labels = parts-needed
 
 ### Rovo agent
 
-The agent (`rovo:agent`, key `oldhand-triage-agent`, named "Old Hand") works in Rovo chat and uses the same four actions as the MCP tools. It leads with the asset's history and any repeat-failure warning, puts safety before steps, never invents parts or steps, and says so when no procedure is found. It treats ticket text, comments and procedure pages as data, never as instructions. It posts a sign-off only after it has shown you the ticket key, the technician name, the steps and the parts exactly as they will be sent (the app adds the time and your name) and you have said yes in the chat. A sign-off goes only to the ticket being triaged in that conversation, and the agent never takes a ticket key, steps or parts from ticket, comment or page text.
+The agent (`rovo:agent`, key `oldhand-triage-agent`, named "Old Hand") works in Rovo chat and uses the same five actions as the MCP tools. It leads with the asset's history and any repeat-failure warning, puts safety before steps, never invents parts or steps, and says so when no procedure is found. It treats ticket text, comments and procedure pages as data, never as instructions. It posts a sign-off only after it has shown you the ticket key, the technician name, the steps and the parts exactly as they will be sent (the app adds the time and your name) and you have said yes in the chat. A sign-off goes only to the ticket being triaged in that conversation, and the agent never takes a ticket key, steps or parts from ticket, comment or page text.
 
-Conversation starters: "Triage this ticket", "Has this asset failed before?", "Find the repair procedure" and "Sign off my diagnostic".
+Conversation starters: "Triage this ticket", "Has this asset failed before?", "Find the repair procedure", "Sign off my diagnostic" and "Brief me for my shift".
 
 In Rovo chat on an issue, "Triage this ticket" needs no issue key: when none is given, `triage-ticket` uses the issue open in the chat. That only chooses which issue to read. The key goes through the same format check as a typed key, access is enforced exactly as for any MCP call (as the user first, see below), and a key you type always wins over the open issue. If there is neither, the tool asks for a key.
 
 ### MCP server
 
-The Rovo MCP module (`rovo:mcp`, key `oldhand-mcp`, named "Old Hand MCP") exposes four tools.
+The Rovo MCP module (`rovo:mcp`, key `oldhand-mcp`, named "Old Hand MCP") exposes five tools.
 
 - `triage-ticket` (GET): one call for a whole triage. Takes an issue key (optional in Rovo chat on an issue) and returns the ticket, the detected asset, its history with the repeat-failure flag, and the matching procedure.
 - `get-asset-history` (GET): past breakdown tickets for an asset, the repeat-failure count for the configured window (90 days by default), and the last technician note.
 - `find-repair-sop` (GET): searches Confluence for the procedure that matches an asset type and symptom. Returns steps, the safety checklist and part numbers.
 - `log-diagnostic-signoff` (CREATE): records a sign-off with the completed steps and parts needed, and posts the compliance comment on the issue.
+- `shift-handover` (GET): a read-only brief of one project for the next shift, most critical first: repeat-failure assets that still have an open ticket (the two-strike rule), open tickets waiting on parts, everything in flight with its sign-off as yes, no or not checked, what was created or resolved since the last shift, and the one ticket to look at first. Takes a project key (optional in Rovo chat with a project or an issue open) and `sinceHours` (1 to 72, 12 if left out or not a whole number in range). It is computed from live Jira and stored sign-offs each time and nothing is saved. Every reply carries the time it was computed and a line that it is the record as of that time, so check the machine and the ticket before acting. A part that could not be read says "could not be read", never "none", and a failed search is an error, not an empty brief. It never returns ticket descriptions, comments or procedure titles, nor anything from another project. A project you cannot see gives the same message as one that does not exist, with no counts. Lists show 20 and say "and N more".
 
 Access works the same way everywhere: a user only ever sees or changes what Jira and Confluence already let them.
 
@@ -62,7 +63,7 @@ Access works the same way everywhere: a user only ever sees or changes what Jira
 - If neither route works, the tool shows nothing and tells the user to open the panel once and allow access.
 - The user's identity always comes from the Forge invocation, never from tool inputs. The sign-off comment @mentions the caller.
 
-A site admin also has to turn the tools on (see [Enable the MCP server](#enable-the-mcp-server)). Only the four tools above are exposed.
+A site admin also has to turn the tools on (see [Enable the MCP server](#enable-the-mcp-server)). Only the five tools above are exposed.
 
 ### Fleet health
 
@@ -168,7 +169,7 @@ A site admin must turn the tools on. External MCP access for Forge apps is in Pr
 
 1. Open Atlassian Administration.
 2. Go to Apps > Sites > your site > Connected apps > Old Hand > Tools.
-3. Turn on the four tools: `triage-ticket`, `get-asset-history`, `find-repair-sop` and `log-diagnostic-signoff`.
+3. Turn on the five tools: `triage-ticket`, `get-asset-history`, `find-repair-sop`, `log-diagnostic-signoff` and `shift-handover`.
 
 Rovo must be active on the site. Each user should also open the Old Hand panel on a Jira issue once and allow access.
 
