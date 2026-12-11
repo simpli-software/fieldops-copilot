@@ -6,11 +6,16 @@ import TestRenderer, { act } from 'react-test-renderer';
 
 let rendered = null;
 const invoke = vi.fn();
+// Every Text that was rendered in any frame, so a wrong intermediate frame is caught.
+const seenText = [];
 
 vi.mock('@forge/bridge', () => ({ invoke: (...a) => invoke(...a) }));
 vi.mock('@forge/react', () => {
   const R = require('react');
-  const stub = (name) => (props) => R.createElement(name, props, props.children ?? props.label ?? null);
+  const stub = (name) => (props) => {
+    if (name === 'Text') seenText.push([].concat(props.children ?? []).filter((c) => typeof c === 'string').join(''));
+    return R.createElement(name, props, props.children ?? props.label ?? null);
+  };
   const names = ['Box', 'Button', 'Checkbox', 'Heading', 'Inline', 'Link', 'LoadingButton', 'Lozenge', 'SectionMessage', 'Spinner', 'Stack', 'Strong', 'Text', 'Textfield'];
   return {
     default: { render: (el) => { rendered = el; } },
@@ -57,7 +62,7 @@ async function mount() {
 }
 
 describe('issue panel', () => {
-  beforeEach(() => { invoke.mockReset(); });
+  beforeEach(() => { invoke.mockReset(); seenText.length = 0; });
 
   it('shows the asset, repeat-failure alert, SOP checklist and sign-off', async () => {
     fakeResolver();
@@ -108,6 +113,22 @@ describe('issue panel', () => {
     await act(async () => load.props.onClick());
     await flush();
     expect(invoke).toHaveBeenCalledWith('getAssetHistory', { assetId: 'UNIT-12' });
+  });
+
+  it('never shows "No asset tag" on a ticket that has a tag, in any frame', async () => {
+    fakeResolver();
+    const root = await mount();
+    expect(seenText.join('\n')).not.toContain('No asset tag');
+    expect(texts(root)).not.toContain('No asset tag');
+  });
+
+  it('Change opens the field with the current tag in it', async () => {
+    fakeResolver();
+    const root = await mount();
+    const change = byType(root, 'Button').find((b) => b.props.children === 'Change');
+    await act(async () => change.props.onClick());
+    const field = byType(root, 'Textfield').find((t) => t.props.name === 'assetId');
+    expect(field.props.value).toBe('ASSET-402');
   });
 
   it('flips a tick back and warns when it fails to save', async () => {
