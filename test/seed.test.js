@@ -60,7 +60,7 @@ function site({ admin = true, types = [{ id: '10001', name: 'Task', subtask: fal
     if (kind === 'pget') {
       const id = /content\/(\d+)\?/.exec(path)[1];
       const page = pages.find((p) => p.id === id);
-      return page ? res({ id, type: page.type ?? 'page', status: page.status ?? 'current', space: { key: page.space ?? 'OPS' }, _links: { webui: `/spaces/OPS/pages/${id}/x` }, metadata: { labels: { results: page.labels.map((name) => ({ name })) } } }) : res({}, 404);
+      return page ? res({ id, type: page.type ?? 'page', status: page.status ?? 'current', space: page.noSpace ? undefined : { key: page.space ?? 'OPS' }, _links: { webui: `/spaces/OPS/pages/${id}/x` }, metadata: { labels: { results: page.labels.map((name) => ({ name })) } } }) : res({}, 404);
     }
     if (kind === 'psearch') {
       const t = /title%20%3D%20%22(.*?)%22/.exec(path)?.[1];
@@ -405,6 +405,18 @@ describe('seedDemo record in app storage (search lag)', () => {
     expect(s.pages[0].labels).toEqual([]);
     expect(r.items.filter((i) => i.kind === 'page')[0]).toMatchObject({ status: 'created' });
     expect(s.store.get(KEYS[1])['page-0']).toBe('102');
+  });
+
+  it('a stored page whose lookup returns no space never matches an admin key of "undefined"', async () => {
+    const s = site();
+    await s.api.seedDemo(GOOD);
+    Object.assign(s.pages[0], { noSpace: true, labels: [] });
+    s.sent.length = 0;
+    s.store.set('fieldops-demo-seed:confluence:undefined', { 'page-0': '100' });
+    await s.api.seedDemo({ ...GOOD, spaceKey: 'undefined' });
+    expect(s.sent.filter((c) => c.path.includes('/100') && c.kind !== 'pget')).toEqual([]);
+    expect(s.pages[0].labels).toEqual([]);
+    expect(s.store.get('fieldops-demo-seed:confluence:undefined')['page-0']).not.toBe('100');
   });
 
   it('a gone record that search can still find is completed from search, not created twice', async () => {

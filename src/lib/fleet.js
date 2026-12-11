@@ -17,7 +17,8 @@ const NO_PROJECT = 'Could not tell which project this page is open in. Open Flee
  * issues: [{ key, summary, description (plain text), created }]. Tags come only from each ticket's
  * own summary and description; a ticket naming two assets counts for both. Ranked by tickets in
  * the window, then most recent ticket, then tag. `truncated` means the list is only the newest
- * tickets, so no time-between-failures figure is given.
+ * tickets, so counts inside the window can be too low (a repeat flag can be missed) and no
+ * time-between-failures figure is given.
  */
 export function rankAssets(issues, nowMs, { prefixes, windowDays, threshold, truncated = false, maxAssets = MAX_ASSETS }) {
   const since = nowMs - windowDays * DAY_MS;
@@ -36,7 +37,6 @@ export function rankAssets(issues, nowMs, { prefixes, windowDays, threshold, tru
     return {
       assetId,
       ticketsInWindow,
-      totalTickets: tickets.length,
       repeatFailure: ticketsInWindow >= threshold,
       latestKey: latest.key,
       latestCreated: latest.created,
@@ -76,6 +76,7 @@ export function createFleetApi({ requestJira, route, storage, now = () => Date.n
       raw = raw.concat(second.issues ?? []);
       truncated = Boolean(second.nextPageToken);
     }
+    if (raw.length > MAX_TICKETS) truncated = true;
     raw = raw.slice(0, MAX_TICKETS);
     const { assetPrefixes, repeatWindowDays, repeatThreshold } = await loadConfig(storage);
     const issues = raw.map((i) => ({

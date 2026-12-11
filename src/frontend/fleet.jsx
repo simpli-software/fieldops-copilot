@@ -41,7 +41,7 @@ function App() {
     return (
       <SectionMessage appearance="information" title="No assets found in this project yet">
         <Text>
-          No ticket in this project names an asset tag. Open FieldOps Copilot in Jira settings (Get started) to load demo data or set the asset prefixes.
+          No equipment tags were found in this project's tickets. A Jira administrator can load demo data or change the tag prefixes on the FieldOps Copilot settings page (Get started).
         </Text>
       </SectionMessage>
     );
@@ -52,7 +52,7 @@ function App() {
       <Heading as="h2" size="medium">Fleet health</Heading>
       <Text>Assets in {data.projectKey} ranked by tickets in the last {data.windowDays} days. Repeat failure is {data.threshold} or more.</Text>
       {data.truncated && (
-        <SectionMessage appearance="warning"><Text>Showing the most recent {data.ticketsScanned} tickets. Older tickets are not counted, so the time between failures is not shown.</Text></SectionMessage>
+        <SectionMessage appearance="warning"><Text>Only the most recent {data.ticketsScanned} tickets were read, so counts may be too low and a repeat failure may be missed. The time between failures is not shown.</Text></SectionMessage>
       )}
       {data.assetsCapped && (
         <SectionMessage appearance="information"><Text>Showing the top {data.assets.length} of {data.totalAssets} assets.</Text></SectionMessage>

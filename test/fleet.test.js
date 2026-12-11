@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import { DEFAULT_CONFIG } from '../src/lib/config.js';
 import { createFleetApi, MAX_TICKETS, rankAssets } from '../src/lib/fleet.js';
+import { summariseHistory } from '../src/lib/matcher.js';
 import { InputError } from '../src/lib/service.js';
 
 const NOW = Date.parse('2026-12-10T12:00:00Z');
@@ -17,7 +18,7 @@ const rank = (issues, o = {}) => rankAssets(issues, NOW, { ...OPTS, ...o });
 describe('rankAssets', () => {
   it('counts only tickets inside the window, but keeps older ones in the total and the latest', () => {
     const r = rank([t('F-1', 'ASSET-402 leak', 10), t('F-2', 'ASSET-402 leak', 89), t('F-3', 'ASSET-402 leak', 91), t('F-4', 'ASSET-402 leak', 400)]);
-    expect(r.assets[0]).toMatchObject({ assetId: 'ASSET-402', ticketsInWindow: 2, totalTickets: 4, latestKey: 'F-1' });
+    expect(r.assets[0]).toMatchObject({ assetId: 'ASSET-402', ticketsInWindow: 2, latestKey: 'F-1' });
     const old = rank([t('F-9', 'UNIT-12 hot', 200)]);
     expect(old.assets[0]).toMatchObject({ assetId: 'UNIT-12', ticketsInWindow: 0, repeatFailure: false });
   });
@@ -44,6 +45,37 @@ describe('rankAssets', () => {
     ]);
     // BUS-1 and UNIT-5 have 2 each: BUS-1's latest is newer. PUMP-9, TRL-4 and GEN-3 have 1 each and the same date: by tag.
     expect(r.assets.map((a) => a.assetId)).toEqual(['BUS-1', 'UNIT-5', 'GEN-3', 'PUMP-9', 'TRL-4']);
+  });
+
+  it('does not flag an asset whose tickets are all older than the window, however many there are', () => {
+    const r = rank([t('F-1', 'UNIT-7 a', 200), t('F-2', 'UNIT-7 a', 210), t('F-3', 'UNIT-7 a', 220)], { threshold: 2 });
+    expect(r.assets[0]).toMatchObject({ assetId: 'UNIT-7', ticketsInWindow: 0, repeatFailure: false });
+  });
+
+  it('ranks an asset with recent tickets before an old-only asset', () => {
+    const r = rank([t('F-1', 'AAA-1 a', 300), t('F-2', 'AAA-1 a', 301), t('F-3', 'AAA-1 a', 302), t('F-4', 'UNIT-9 a', 5)], { prefixes: ['AAA', 'UNIT'] });
+    expect(r.assets.map((a) => [a.assetId, a.ticketsInWindow])).toEqual([['UNIT-9', 1], ['AAA-1', 0]]);
+  });
+
+  it('window boundary matches the history panel: a ticket exactly at the edge counts, one millisecond outside does not', () => {
+    const edge = NOW - 90 * DAY;
+    const mk = (key, ms) => ({ key, summary: 'UNIT-1 a', description: '', created: new Date(ms).toISOString() });
+    expect(rank([mk('F-1', edge)]).assets[0].ticketsInWindow).toBe(1);
+    expect(rank([mk('F-2', edge - 1)]).assets[0].ticketsInWindow).toBe(0);
+    const panel = summariseHistory([mk('F-1', edge), mk('F-2', edge - 1)], NOW, { windowDays: 90, threshold: 2 });
+    expect(rank([mk('F-1', edge), mk('F-2', edge - 1)]).assets[0].ticketsInWindow).toBe(panel.failuresInWindow);
+  });
+
+  it('breaks a count tie on the most recent ticket, not on the tag', () => {
+    // ZZZ-1 sorts after AAA-1 by tag, but its latest ticket is newer, so it must come first.
+    const r = rank([t('F-1', 'AAA-1 a', 20), t('F-2', 'ZZZ-1 a', 3)], { prefixes: ['AAA', 'ZZZ'] });
+    expect(r.assets.map((a) => a.assetId)).toEqual(['ZZZ-1', 'AAA-1']);
+  });
+
+  it('takes the repeat threshold from settings: 2 tickets under threshold 3 is no flag, 3 tickets is a flag', () => {
+    const two = [t('F-1', 'UNIT-1 a', 1), t('F-2', 'UNIT-1 a', 2)];
+    expect(rank(two, { threshold: 3 }).assets[0].repeatFailure).toBe(false);
+    expect(rank([...two, t('F-3', 'UNIT-1 a', 3)], { threshold: 3 }).assets[0].repeatFailure).toBe(true);
   });
 
   it('shows at most 50 assets and says how many there are', () => {
@@ -120,6 +152,11 @@ describe('createFleetApi', () => {
     expect(r.assets.every((a) => a.mtbfText === null)).toBe(true);
   });
 
+  it('trims a search that returns more than the cap to 200 and marks it truncated', async () => {
+    const { api } = make([{ issues: pageOf(100), nextPageToken: 'p2' }, { issues: pageOf(150, 100) }]);
+    expect(await api.getFleet({ projectKey: 'FLEET' })).toMatchObject({ truncated: true, ticketsScanned: MAX_TICKETS });
+  });
+
   it('is not truncated with a short first page, or with exactly 200 and no further token', async () => {
     const one = make([{ issues: pageOf(30) }]);
     expect(await one.api.getFleet({ projectKey: 'FLEET' })).toMatchObject({ truncated: false, ticketsScanned: 30 });
@@ -134,7 +171,7 @@ describe('createFleetApi', () => {
     const r = await api.getFleet({ projectKey: 'FLEET' });
     expect(r).toMatchObject({ windowDays: 7, threshold: 3 });
     expect(r.assets).toHaveLength(1);
-    expect(r.assets[0]).toMatchObject({ assetId: 'CR-7', ticketsInWindow: 3, totalTickets: 4, repeatFailure: true });
+    expect(r.assets[0]).toMatchObject({ assetId: 'CR-7', ticketsInWindow: 3, repeatFailure: true });
   });
 
   it('returns only tags, counts, flags, the latest key and date and the time text: no ticket text', async () => {
@@ -142,7 +179,7 @@ describe('createFleetApi', () => {
     const r = await api.getFleet({ projectKey: 'FLEET' });
     const out = JSON.stringify(r);
     expect(out).not.toMatch(/SECRET|again/);
-    expect(Object.keys(r.assets[0]).sort()).toEqual(['assetId', 'latestCreated', 'latestKey', 'mtbfText', 'repeatFailure', 'ticketsInWindow', 'totalTickets']);
+    expect(Object.keys(r.assets[0]).sort()).toEqual(['assetId', 'latestCreated', 'latestKey', 'mtbfText', 'repeatFailure', 'ticketsInWindow']);
   });
 
   it('only loads settings from storage', async () => {

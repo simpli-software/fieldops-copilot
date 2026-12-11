@@ -14,8 +14,8 @@ vi.mock('@forge/react', () => {
   return { default: { render: (el) => { rendered = el; } }, ...Object.fromEntries(names.map((n) => [n, stub(n)])) };
 });
 
-const asset = (o) => ({ assetId: 'ASSET-402', ticketsInWindow: 3, totalTickets: 3, repeatFailure: true, latestKey: 'FLEET-9', latestCreated: '2026-12-01T09:00:00.000Z', mtbfText: 'about 20 days between failures (from 3 tickets)', ...o });
-const data = (o = {}) => ({ projectKey: 'FLEET', windowDays: 90, threshold: 2, ticketsScanned: 4, truncated: false, totalAssets: 2, assetsCapped: false, assets: [asset(), asset({ assetId: 'UNIT-12', ticketsInWindow: 1, totalTickets: 1, repeatFailure: false, latestKey: 'FLEET-4', mtbfText: null })], ...o });
+const asset = (o) => ({ assetId: 'ASSET-402', ticketsInWindow: 3, repeatFailure: true, latestKey: 'FLEET-9', latestCreated: '2026-12-01T09:00:00.000Z', mtbfText: 'about 20 days between failures (from 3 tickets)', ...o });
+const data = (o = {}) => ({ projectKey: 'FLEET', windowDays: 90, threshold: 2, ticketsScanned: 4, truncated: false, totalAssets: 2, assetsCapped: false, assets: [asset(), asset({ assetId: 'UNIT-12', ticketsInWindow: 1, repeatFailure: false, latestKey: 'FLEET-4', mtbfText: null })], ...o });
 
 const flush = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
 const flat = (n) => (n == null ? [] : typeof n === 'string' ? [n] : [n.props?.title, n.props?.caption, ...(n.children ?? []).flatMap(flat)].filter(Boolean));
@@ -68,12 +68,13 @@ describe('fleet health page', () => {
     expect(text(root)).not.toContain('Showing');
   });
 
-  it('shows the empty state with a pointer to Get started', async () => {
+  it('shows an empty state that works for everyone and names the administrator step', async () => {
     const root = await mount(data({ assets: [], totalAssets: 0, ticketsScanned: 5 }));
     expect(table(root)).toBeUndefined();
     expect(text(root)).toContain('No assets found in this project yet');
-    expect(text(root)).toContain('Get started');
-    expect(text(root)).toContain('demo data');
+    expect(text(root)).toContain("No equipment tags were found in this project's tickets");
+    expect(text(root)).toContain('A Jira administrator can load demo data or change the tag prefixes');
+    expect(text(root)).toContain('FieldOps Copilot settings page (Get started)');
   });
 
   it('shows the error from the resolver, and an error when the call fails', async () => {
@@ -90,7 +91,7 @@ describe('fleet health page', () => {
 
   it('says when only the most recent tickets were counted', async () => {
     const root = await mount(data({ truncated: true, ticketsScanned: 200 }));
-    expect(text(root)).toContain('Showing the most recent 200 tickets');
+    expect(text(root)).toContain('Only the most recent 200 tickets were read, so counts may be too low');
     expect(table(root)).toBeDefined();
   });
 
