@@ -9,7 +9,7 @@ import { DEFAULT_CONFIG, LABEL_RE, SPACE_RE } from './config.js';
 const assetRe = (prefixes) => new RegExp(`\\b(${prefixes.map(escapeRegex).join('|')})[-_ ]?#?(\\d{1,6})\\b`, 'i');
 const ASSET_ID_STRICT_RE = /^[A-Z]{2,10}-\d{1,6}$/;
 export const PROJECT_KEY_RE = /^[A-Z][A-Z0-9_]{1,9}$/;
-const ISSUE_KEY_RE =/^[A-Z][A-Z0-9_]{0,254}-\d{1,10}$/;
+const ISSUE_KEY_RE = /^[A-Z][A-Z0-9_]{0,254}-\d{1,10}$/;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

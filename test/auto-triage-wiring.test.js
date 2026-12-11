@@ -13,6 +13,10 @@ vi.mock('@forge/api', () => ({
   __getRuntime: () => { throw new Error('no runtime'); },
 }));
 vi.mock('@forge/kvs', () => ({ kvs: { set: kvsSet, get: vi.fn(async () => undefined) }, WhereConditions: {} }));
+const { ForgeKvsAPIError } = await vi.importActual('@forge/kvs');
+// Built with the installed package's own class. The status and code values are assumptions: the
+// package does not say what a FAIL_IF_EXISTS conflict returns.
+const conflict = (details, forge) => new ForgeKvsAPIError({ status: 409, statusText: 'Conflict', ...details }, { code: 'KEY_ALREADY_EXISTS', message: 'key exists', ...forge });
 
 const { claimOnce, autoTriageAsApp } = await import('../src/lib/forge.js');
 const { handler: triggerHandler } = await import('../src/triggers/issue-created.js');
@@ -34,15 +38,18 @@ describe('claimOnce', () => {
   });
 
   it('returns false when the key already exists', async () => {
-    kvsSet.mockRejectedValue(Object.assign(new Error('exists'), { responseDetails: { status: 409 } }));
+    kvsSet.mockRejectedValue(conflict({ status: 409 }, { code: 'SOMETHING_ELSE' }));
     expect(await claimOnce('autotriage:1')).toBe(false);
-    kvsSet.mockRejectedValue(Object.assign(new Error('exists'), { code: 'KEY_ALREADY_EXISTS' }));
+    kvsSet.mockRejectedValue(conflict({ status: 400 }, { code: 'KEY_ALREADY_EXISTS' }));
     expect(await claimOnce('autotriage:1')).toBe(false);
   });
 
   it('rethrows any other storage failure, so nothing is posted', async () => {
-    kvsSet.mockRejectedValue(Object.assign(new Error('down'), { responseDetails: { status: 500 } }));
+    kvsSet.mockRejectedValue(conflict({ status: 500 }, { code: 'INTERNAL', message: 'down' }));
     await expect(claimOnce('autotriage:1')).rejects.toThrow('down');
+    // An unknown error is never read as "already claimed": it fails closed (nothing is posted).
+    kvsSet.mockRejectedValue(conflict({ status: 400 }, { code: 'INVALID_ARGUMENT', message: 'bad' }));
+    await expect(claimOnce('autotriage:1')).rejects.toThrow('bad');
   });
 });
 
