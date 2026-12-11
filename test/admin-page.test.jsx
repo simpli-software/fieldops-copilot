@@ -10,13 +10,14 @@ vi.mock('@forge/bridge', () => ({ invoke: (...a) => invoke(...a) }));
 vi.mock('@forge/react', () => {
   const R = require('react');
   const stub = (name) => (props) => R.createElement(name, props, props.children ?? props.label ?? null);
-  const names = ['Checkbox', 'ErrorMessage', 'Heading', 'HelperMessage', 'Label', 'LoadingButton', 'Lozenge', 'SectionMessage', 'Spinner', 'Stack', 'Text', 'Textfield'];
+  const names = ['Checkbox', 'ErrorMessage', 'Heading', 'HelperMessage', 'Inline', 'Label', 'Link', 'LoadingButton', 'Lozenge', 'SectionMessage', 'Spinner', 'Stack', 'Text', 'Textfield'];
   return { default: { render: (el) => { rendered = el; } }, ...Object.fromEntries(names.map((n) => [n, stub(n)])) };
 });
 
 const CONFIG = { assetPrefixes: ['ASSET', 'UNIT'], procedureLabels: ['sop'], procedureSpaceKey: null, repeatWindowDays: 90, repeatThreshold: 2, autoTriage: true };
 const flush = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
 const text = (root) => JSON.stringify(root.toJSON());
+const button = (root, i) => root.root.findAll((n) => n.type === 'LoadingButton')[i];
 const field = (root, id) => root.root.findAll((n) => n.type === 'Textfield' && n.props.id === id)[0];
 
 async function mount(handlers) {
@@ -54,7 +55,7 @@ describe('settings page', () => {
       .mockReturnValueOnce({ saved: true, config: { ...CONFIG, repeatWindowDays: 30 } });
     const root = await mount({ getSettings: () => ({ config: CONFIG, setup: { confluenceReachable: true } }), saveSettings });
     act(() => field(root, 'repeatWindowDays').props.onChange({ target: { value: '2' } }));
-    await act(async () => root.root.findByType('LoadingButton').props.onClick());
+    await act(async () => button(root, 0).props.onClick());
     await flush();
     expect(saveSettings).toHaveBeenCalledWith({ config: expect.objectContaining({ repeatWindowDays: '2', assetPrefixes: 'ASSET, UNIT' }) });
     expect(field(root, 'repeatWindowDays').props.isInvalid).toBe(true);
@@ -62,7 +63,7 @@ describe('settings page', () => {
     expect(text(root)).toContain('Settings were not saved');
 
     act(() => field(root, 'repeatWindowDays').props.onChange({ target: { value: '30' } }));
-    await act(async () => root.root.findByType('LoadingButton').props.onClick());
+    await act(async () => button(root, 0).props.onClick());
     await flush();
     expect(field(root, 'repeatWindowDays').props.isInvalid).toBe(false);
     expect(text(root)).toContain('Settings saved.');
@@ -72,12 +73,82 @@ describe('settings page', () => {
     let finish;
     const saveSettings = vi.fn(() => new Promise((r) => { finish = r; }));
     const root = await mount({ getSettings: () => ({ config: CONFIG, setup: { confluenceReachable: true } }), saveSettings });
-    const click = () => root.root.findByType('LoadingButton').props.onClick();
+    const click = () => button(root, 0).props.onClick();
     await act(async () => { click(); click(); });
     expect(saveSettings).toHaveBeenCalledTimes(1);
-    expect(root.root.findByType('LoadingButton').props.isDisabled).toBe(true);
+    expect(button(root, 0).props.isDisabled).toBe(true);
     await act(async () => finish({ saved: true, config: CONFIG }));
     await flush();
-    expect(root.root.findByType('LoadingButton').props.isDisabled).toBe(false);
+    expect(button(root, 0).props.isDisabled).toBe(false);
+  });
+  describe('demo data section', () => {
+    const base = { getSettings: () => ({ config: CONFIG, setup: { confluenceReachable: true } }) };
+    const RESULT = {
+      items: [
+        { kind: 'ticket', ref: 'demo-forklift', title: 'Forklift ticket', status: 'created', key: 'FLEET-3', link: '/browse/FLEET-3' },
+        { kind: 'page', ref: 'SOP: A', title: 'SOP: A', status: 'skipped', link: '/wiki/spaces/OPS/pages/9/A' },
+        { kind: 'ticket', ref: 'demo-bus', title: 'Bus ticket', status: 'failed', reason: 'HTTP 500' },
+      ],
+      failed: 1,
+      demoTickets: { forklift: 'FLEET-3', bus: null },
+    };
+    const type = (root) => {
+      act(() => field(root, 'demoProjectKey').props.onChange({ target: { value: 'FLEET' } }));
+      act(() => field(root, 'demoSpaceKey').props.onChange({ target: { value: 'OPS' } }));
+    };
+
+    it('sends both keys, then lists each item with a relative link and how to remove the data', async () => {
+      const seedDemo = vi.fn(() => RESULT);
+      const root = await mount({ ...base, seedDemo });
+      expect(text(root)).toContain('fieldops-demo');
+      type(root);
+      await act(async () => button(root, 1).props.onClick());
+      await flush();
+      expect(seedDemo).toHaveBeenCalledWith({ projectKey: 'FLEET', spaceKey: 'OPS' });
+      const hrefs = root.root.findAll((n) => n.type === 'Link').map((n) => n.props.href);
+      expect(hrefs).toEqual(['/browse/FLEET-3', '/wiki/spaces/OPS/pages/9/A']);
+      expect(text(root)).toContain('1 item could not be created');
+      expect(text(root)).toContain('Open the forklift ticket FLEET-3');
+    });
+
+    it('shows a page the app left unchanged with its own label and message', async () => {
+      const seedDemo = vi.fn(() => ({
+        items: [{ kind: 'page', ref: 'SOP: A', title: 'SOP: A', status: 'untouched', reason: 'A page with this title already exists in this space and was not created by FieldOps Copilot. It was left unchanged. If this page came from an earlier demo load, add the label fieldops-demo to it and run again.' }],
+        failed: 0,
+        demoTickets: { forklift: null, bus: null },
+      }));
+      const root = await mount({ ...base, seedDemo });
+      type(root);
+      await act(async () => button(root, 1).props.onClick());
+      await flush();
+      expect(text(root)).toContain('Left unchanged');
+      expect(text(root)).toContain('was left unchanged');
+      expect(text(root)).toContain('add the label fieldops-demo to it and run again');
+      expect(text(root)).toContain('except for a page that already existed');
+      expect(text(root)).not.toContain('Demo data is ready.');
+    });
+
+    it('sends one request for a double click and disables the button while loading', async () => {
+      let finish;
+      const seedDemo = vi.fn(() => new Promise((r) => { finish = r; }));
+      const root = await mount({ ...base, seedDemo });
+      type(root);
+      await act(async () => { button(root, 1).props.onClick(); button(root, 1).props.onClick(); });
+      expect(seedDemo).toHaveBeenCalledTimes(1);
+      expect(button(root, 1).props.isDisabled).toBe(true);
+      await act(async () => finish({ ...RESULT, failed: 0 }));
+      await flush();
+      expect(button(root, 1).props.isDisabled).toBe(false);
+      expect(text(root)).toContain('Demo data is ready.');
+    });
+
+    it('shows an error from the back end and no result list', async () => {
+      const seedDemo = vi.fn(() => ({ error: 'Enter the Jira project key, for example FLEET: capital letters, digits and underscores.' }));
+      const root = await mount({ ...base, seedDemo });
+      await act(async () => button(root, 1).props.onClick());
+      await flush();
+      expect(text(root)).toContain('Enter the Jira project key');
+      expect(root.root.findAll((n) => n.type === 'Link')).toHaveLength(0);
+    });
   });
 });

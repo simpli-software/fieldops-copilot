@@ -31,7 +31,7 @@ export const tickets = [
 export const sops = [
   {
     title: 'SOP: Forklift hydraulic leak repair',
-    labels: ['sop', 'forklift', 'hydraulics'],
+    labels: ['sop', 'forklift', 'hydraulics', DEMO_LABEL],
     body: `<p>Applies to electric and LPG counterbalance forklifts with a hydraulic leak at the mast, lift or tilt cylinders.</p>
 <h2>Safety</h2>
 <ul>
@@ -55,7 +55,7 @@ export const sops = [
   },
   {
     title: 'SOP: School bus cooling system overheating',
-    labels: ['sop', 'bus', 'cooling'],
+    labels: ['sop', 'bus', 'cooling', DEMO_LABEL],
     body: `<p>Applies to diesel school buses showing high coolant temperature or overheating warnings.</p>
 <h2>Safety</h2>
 <ul>

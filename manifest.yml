@@ -129,6 +129,7 @@ permissions:
     - read:confluence-content.summary
     - read:confluence-content.all
     - read:confluence-content.permission
+    - write:confluence-content
     - search:confluence
     - storage:app
 

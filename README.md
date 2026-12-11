@@ -109,6 +109,14 @@ forge install --site <your-site>.atlassian.net --product jira -e production
 forge install --site <your-site>.atlassian.net --product confluence -e production
 ```
 
+### Upgrading an existing install
+
+The demo data button added the `write:confluence-content` scope (it creates the sample pages and adds their labels). An install made before that must be upgraded and re-consented:
+
+1. Run `forge deploy` for the environment (add `-e production` for production).
+2. Run `forge install --upgrade --site <your-site>.atlassian.net --product confluence` (and the same with `--product jira`, with the same `-e` flag).
+3. A Jira administrator accepts the new permission when asked. Until then the Load demo data button cannot create pages.
+
 ## Enable the MCP server
 
 A site admin must turn the tools on. External MCP access for Forge apps is in Preview and is off by default.
@@ -156,19 +164,37 @@ The skill reads the ticket, checks the asset history, and finds the SOP. It asks
 
 ## For Codegeist judges
 
-1. Use an Atlassian Cloud site that has Jira (or JSM) and Confluence.
+1. Use an Atlassian Cloud site that has Jira (or JSM) and Confluence, and sign in as a Jira administrator.
 2. Deploy to production first: `forge deploy -e production`.
 3. In the Forge developer console (developer.atlassian.com/console/myapps), open the app. Go to Distribution, set sharing to enabled, fill the required fields, save, and copy the installation link. The link installs the production environment.
-4. Install the app on your site from that link.
-5. Load the demo data. See [Demo data](#demo-data).
+4. Install the app on your site from that link, and allow access when asked.
+5. Open the app's Get started page. In the "Demo data" section, type a Jira project key (for example FLEET) and a Confluence space key (for example OPS), then click **Load demo data**. No API token and no script are needed.
+6. Open the forklift ticket the page links to. The panel shows the repeat-failure alert, the repair procedure and the parts. Confluence search indexing can take a minute before the procedure shows.
 
 Installation link: <paste from Distribution page>
 
 ## Demo data
 
-`scripts/seed-demo.mjs` creates the demo tickets and SOP pages. It is safe to run more than once. It skips any item whose summary or title already exists. The tickets are labelled `fieldops-demo`.
+The "Demo data" section of the Get started page creates 4 sample tickets in your project and 2 repair procedure pages in your space. It runs as you, so it needs Jira administrator rights, permission to create issues in that project and permission to add pages to that space. It uses the first issue type in the project that is not a sub-task.
 
-Set these environment variables first:
+- It is safe to click more than once. Running it again only adds what is missing: an item that already exists is skipped, and an item that is missing its technician comment or labels is completed. If something fails, the page lists what was created and what failed; click again to finish.
+- The tickets and the pages are labelled `fieldops-demo`. The app only completes a page it created. If a page with the same title already exists in the space and the app did not create it, that page is left unchanged and the result list says so.
+- To remove the demo data: search Jira for the label `fieldops-demo` and delete those tickets, then search your Confluence space for the label `fieldops-demo` and delete those two pages. Both the tickets and the pages carry that label.
+
+The items it creates:
+
+- Tickets:
+  - "ASSET-402 forklift mast drift and slow lift", with a technician comment.
+  - "ASSET-402 hydraulic fluid puddle under forklift", with a technician comment.
+  - "Forklift ASSET-402 hydraulic leak at mast cylinder". This is the main demo ticket.
+  - "School bus UNIT-12 overheating on morning route".
+- Confluence pages:
+  - "SOP: Forklift hydraulic leak repair". It has 3 safety items, 5 steps and the parts HC-4471-K and HO-AW32-5G.
+  - "SOP: School bus cooling system overheating". It has the parts TS-195-BUS and FB-8PK-1540.
+
+### Seeding from a script instead
+
+`scripts/seed-demo.mjs` does the same from the command line, with an API token. Set these environment variables first:
 
 ```bash
 export ATLASSIAN_SITE=your-site.atlassian.net
@@ -193,18 +219,7 @@ Seed the demo:
 node scripts/seed-demo.mjs
 ```
 
-The seed creates these items.
-
-- Tickets:
-  - "ASSET-402 forklift mast drift and slow lift", with a technician comment.
-  - "ASSET-402 hydraulic fluid puddle under forklift", with a technician comment.
-  - "Forklift ASSET-402 hydraulic leak at mast cylinder". This is the main demo ticket.
-  - "School bus UNIT-12 overheating on morning route".
-- Confluence pages:
-  - "SOP: Forklift hydraulic leak repair". It has 3 safety items, 5 steps and the parts HC-4471-K and HO-AW32-5G.
-  - "SOP: School bus cooling system overheating". It has the parts TS-195-BUS and FB-8PK-1540.
-
-The seed prints the keys of the forklift and bus tickets. Confluence search indexing can take a minute before the SOPs show in the panel.
+The script prints the keys of the forklift and bus tickets.
 
 ## How matching works
 
@@ -250,12 +265,14 @@ If any field is invalid, the page names the field and saves nothing. Changes app
 | `read:confluence-content.all` | Read SOP page bodies for the steps, safety items and part numbers. |
 | `read:confluence-content.permission` | Check that an MCP caller can read a page before returning it. |
 | `search:confluence` | Run CQL searches to find SOP pages. |
+| `write:confluence-content` | Create the two demo pages and add their labels (Load demo data button only). |
 | `storage:app` | Save checklist ticks and sign-off records in Forge storage. |
 
 What is stored, per issue, in Forge storage:
 
 - the checklist ticks, keyed by issue ID, SOP page ID and a hash of the step text (so an edited page never moves a tick to a different step),
-- an audit copy of the last 20 sign-offs (technician name, submitting user's account ID, steps, parts, time).
+- an audit copy of the last 20 sign-offs (technician name, submitting user's account ID, steps, parts, time),
+- a small record of the demo data the button created (Jira issue keys and Confluence page IDs only, one entry per demo item), so a second click finds them even while search lags.
 
 The app has no external egress. It calls Jira, Confluence and Forge storage only.
 
@@ -270,7 +287,7 @@ Project layout:
 - `src/lib/matcher.js`: deterministic matching.
 - `src/lib/service.js`: shared Jira, Confluence and storage logic.
 - `src/lib/signoff.js`: builds the sign-off comment.
-- `scripts/seed-demo.mjs`, `scripts/demo-data.mjs`: demo seed.
+- `src/lib/seed.js`, `src/lib/demo-data.js`: the demo data button's back end and the demo content. `scripts/seed-demo.mjs`: the same seed from the command line.
 - `scripts/lint-offline.mjs`: offline manifest lint, run by `npm run gate`.
 - `test/`: vitest tests for the matcher, the service, a panel render smoke test and the demo data checks.
 - `SKILL.md`: the Claude Code skill.

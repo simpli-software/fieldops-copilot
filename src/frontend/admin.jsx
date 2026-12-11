@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import ForgeReconciler, {
-  Checkbox, ErrorMessage, Heading, HelperMessage, Label, LoadingButton, Lozenge, SectionMessage, Spinner, Stack,
-  Text, Textfield,
+  Checkbox, ErrorMessage, Heading, HelperMessage, Inline, Label, Link, LoadingButton, Lozenge, SectionMessage, Spinner,
+  Stack, Text, Textfield,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 
@@ -50,6 +50,73 @@ function Checklist({ setup }) {
       <Text>
         <Lozenge>Check</Lozenge> Enable the FieldOps Copilot MCP tools in Atlassian Administration so Rovo and other MCP clients can use them.
       </Text>
+    </Stack>
+  );
+}
+
+const STATUS_LOZENGE = {
+  created: { appearance: 'success', text: 'Created' },
+  completed: { appearance: 'success', text: 'Completed' },
+  skipped: { appearance: 'default', text: 'Already there' },
+  failed: { appearance: 'removed', text: 'Failed' },
+  untouched: { appearance: 'moved', text: 'Left unchanged' },
+};
+
+function DemoData() {
+  const [projectKey, setProjectKey] = useState('');
+  const [spaceKey, setSpaceKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState(null);
+  const running = useRef(false);
+
+  const load = async () => {
+    if (running.current) return; // a second click before the page re-renders
+    running.current = true;
+    setBusy(true);
+    setError(null);
+    const r = await call('seedDemo', { projectKey, spaceKey });
+    running.current = false;
+    setBusy(false);
+    if (r.error) {
+      setResult(null);
+      setError(r.error);
+    } else {
+      setResult(r);
+    }
+  };
+
+  return (
+    <Stack space="space.200">
+      <Heading as="h3" size="small">Demo data</Heading>
+      <Text>Creates 4 sample tickets and 2 repair procedure pages so you can try FieldOps Copilot straight away. Running it again only adds what is missing.</Text>
+      <Field id="demoProjectKey" label="Jira project key" help="The project that will get the sample tickets, for example FLEET." value={projectKey} onChange={setProjectKey} />
+      <Field id="demoSpaceKey" label="Confluence space key" help="The space that will get the sample pages, for example OPS." value={spaceKey} onChange={setSpaceKey} />
+      {error && <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage>}
+      <LoadingButton appearance="primary" isLoading={busy} isDisabled={busy} onClick={load}>Load demo data</LoadingButton>
+      {result && (
+        <Stack space="space.100">
+          <SectionMessage appearance={result.failed > 0 || result.items.some((i) => i.status === 'untouched') ? 'warning' : 'success'}>
+            <Text>
+              {result.failed > 0
+                ? `${result.failed} item${result.failed === 1 ? '' : 's'} could not be created. Click Load demo data again to finish.`
+                : result.items.some((i) => i.status === 'untouched')
+                  ? 'Demo data is ready, except for a page that already existed and was left unchanged. If it came from an earlier demo load, add the label fieldops-demo to it and run again.'
+                  : 'Demo data is ready.'}
+              {result.demoTickets.forklift ? ` Open the forklift ticket ${result.demoTickets.forklift} to see the panel.` : ''}
+            </Text>
+          </SectionMessage>
+          {result.items.map((i) => (
+            <Inline key={`${i.kind}-${i.ref}`} space="space.100" alignBlock="center" shouldWrap>
+              <Lozenge appearance={STATUS_LOZENGE[i.status].appearance}>{STATUS_LOZENGE[i.status].text}</Lozenge>
+              {i.link ? <Link href={i.link}>{i.key ?? i.title}</Link> : <Text>{i.title}</Text>}
+              {i.key && <Text>{i.title}</Text>}
+              {i.reason && <Text>{i.reason}</Text>}
+            </Inline>
+          ))}
+        </Stack>
+      )}
+      <HelperMessage>To remove the demo data later, search Jira for the label fieldops-demo and delete those tickets, then search your Confluence space for the label fieldops-demo and delete those two pages.</HelperMessage>
     </Stack>
   );
 }
@@ -116,6 +183,7 @@ function App() {
         {message && <SectionMessage appearance={message.appearance}><Text>{message.text}</Text></SectionMessage>}
         <LoadingButton appearance="primary" isLoading={busy} isDisabled={busy} onClick={save}>Save</LoadingButton>
       </Stack>
+      <DemoData />
     </Stack>
   );
 }
