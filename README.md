@@ -213,7 +213,7 @@ The skill reads the ticket, checks the asset history, and finds the SOP. It asks
 1. Use an Atlassian Cloud site that has Jira (or JSM) and Confluence, and sign in as a Jira administrator.
 2. Deploy to production first: `forge deploy -e production`.
 3. In the Forge developer console (developer.atlassian.com/console/myapps), open the app. Go to Distribution, set sharing to enabled, fill the required fields, save, and copy the installation link. The link installs the production environment.
-4. Install the app on your site from that link, and allow access when asked.
+4. Install the app on your site from that link, on Jira and on Confluence, and allow access when asked. Procedure search needs the Confluence install; without it no procedure shows.
 5. Open the app's Get started page. In the "Demo data" section, type a Jira project key (for example FLEET) and a Confluence space key (for example OPS), then click **Load demo data**. No API token and no script are needed.
 6. Open the forklift ticket the page links to. The panel shows the repeat-failure alert, the repair procedure and the parts. Confluence search indexing can take a minute before the procedure shows.
 
