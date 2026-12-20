@@ -163,6 +163,8 @@ The demo data button added the `write:confluence-content` scope (it creates the 
 2. Run `forge install --upgrade --site <your-site>.atlassian.net --product confluence` (and the same with `--product jira`, with the same `-e` flag).
 3. A Jira administrator accepts the new permission when asked. Until then the Load demo data button cannot create pages.
 
+The demo pages now use the current Confluence page API, which adds three scopes: `read:page:confluence`, `write:page:confluence` and `read:space:confluence`. An existing install must be upgraded and re-consented the same way (the three steps above). Until it is, the Load demo data button reports each page as failed.
+
 ## Enable the MCP server
 
 A site admin must turn the tools on. External MCP access for Forge apps is in Preview and is off by default.
@@ -311,7 +313,10 @@ If any field is invalid, the page names the field and saves nothing. Changes app
 | `read:confluence-content.all` | Read SOP page bodies for the steps, safety items and part numbers. |
 | `read:confluence-content.permission` | Check that an MCP caller can read a page before returning it. |
 | `search:confluence` | Run CQL searches to find SOP pages. |
-| `write:confluence-content` | Create the two demo pages and add their labels (Load demo data button only). |
+| `write:confluence-content` | Add the demo label to the two demo pages (Load demo data button only). |
+| `read:page:confluence` | Read a demo page by id to confirm it is the one Old Hand created (Load demo data button only). |
+| `write:page:confluence` | Create the two demo pages (Load demo data button only). |
+| `read:space:confluence` | Turn the space key you enter into the space id the page calls need (Load demo data button only). |
 | `storage:app` | Save checklist ticks and sign-off records in Forge storage. |
 
 What is stored, per issue, in Forge storage:
