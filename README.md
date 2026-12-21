@@ -129,19 +129,21 @@ Deploy to the development environment:
 forge deploy -e development
 ```
 
-Install the Jira part on your site:
+Old Hand is one installation that covers Jira and Confluence on a site, and both share the same storage. Install Jira first, then add the Confluence connection to the same installation. Never install the app in Confluence alone: a separate Confluence-only installation gets its own empty storage, so the panel and the MCP tools would not see the same data.
+
+Install on Jira:
 
 ```bash
 forge install --site <your-site>.atlassian.net --product jira -e development
 ```
 
-Install the Confluence part on your site. This is needed for SOP search:
+Add the Confluence connection to the same installation. This is needed for SOP search:
 
 ```bash
 forge install --site <your-site>.atlassian.net --product confluence -e development
 ```
 
-For production, deploy and install in the same way:
+For production, deploy and install in the same way (Jira first, then Confluence):
 
 ```bash
 forge deploy -e production
@@ -160,7 +162,7 @@ forge install --site <your-site>.atlassian.net --product confluence -e productio
 The demo data button added the `write:confluence-content` scope (it creates the sample pages and adds their labels). An install made before that must be upgraded and re-consented:
 
 1. Run `forge deploy` for the environment (add `-e production` for production).
-2. Run `forge install --upgrade --site <your-site>.atlassian.net --product confluence` (and the same with `--product jira`, with the same `-e` flag).
+2. Run `forge install --upgrade --site <your-site>.atlassian.net --product jira` (with the same `-e` flag). This upgrades the one installation, Confluence connection included.
 3. A Jira administrator accepts the new permission when asked. Until then the Load demo data button cannot create pages.
 
 The demo pages now use the current Confluence page API, which adds three scopes: `read:page:confluence`, `write:page:confluence` and `read:space:confluence`. An existing install must be upgraded and re-consented the same way (the three steps above). Until it is, the Load demo data button reports each page as failed.
@@ -175,10 +177,10 @@ A site admin must turn the tools on. External MCP access for Forge apps is in Pr
 
 Rovo must be active on the site. Each user should also open the Old Hand panel on a Jira issue once and allow access.
 
-**Known issue.** If enabling tools fails with "not allowed to expose its tools" while the app is installed in both Jira and Confluence, try one of these:
+**Known issue.** If enabling tools fails with "not allowed to expose its tools" while the installation covers both Jira and Confluence, try one of these:
 
 - Turn the tools off, then on again.
-- Enable the tools while only the Jira install exists, and add Confluence afterwards.
+- Enable the tools while only Jira is connected, and add Confluence afterwards (`forge install --product confluence`).
 
 ## Use it from Claude Code
 
@@ -215,7 +217,7 @@ The skill reads the ticket, checks the asset history, and finds the SOP. It asks
 1. Use an Atlassian Cloud site that has Jira (or JSM) and Confluence, and sign in as a Jira administrator.
 2. Deploy to production first: `forge deploy -e production`.
 3. In the Forge developer console (developer.atlassian.com/console/myapps), open the app. Go to Distribution, set sharing to enabled, fill the required fields, save, and copy the installation link. The link installs the production environment.
-4. Install the app on your site from that link, on Jira and on Confluence, and allow access when asked. Procedure search needs the Confluence install; without it no procedure shows.
+4. Install the app on your site from that link. Open the link, click **Get app**, choose the site, and note that Jira is the required app. Tick Confluence as well, then click **Install**. If Confluence shows "Installation failed", click **Install** again. This makes one installation that covers Jira and Confluence. Allow access when asked. Procedure search needs the Confluence connection; without it no procedure shows.
 5. Open the app's Get started page: in Jira go to **Settings > Apps > Get started** (or click the app's "Get started" link). It is not in the admin sidebar. In the "Demo data" section, type a Jira project key (for example FLEET) and a Confluence space key (for example OPS), then click **Load demo data**. No API token and no script are needed.
 6. Open the forklift ticket the page links to. Click the Apps menu (the grid icon under the issue title) and choose **Old Hand**. The panel shows the repeat-failure alert, the repair procedure and the parts. Confluence search indexing can take a minute before the procedure shows.
 
@@ -290,7 +292,7 @@ Matching is deterministic. The app does not use an AI model.
 
 A Jira administrator sets the app up on the **Old Hand** page: in Jira go to **Settings > Apps > Get started** (or click the app's "Get started" link). It is not in the admin sidebar. Only Jira administrators can open it or save changes; the app checks this on the server every time. With nothing saved, the app behaves as described in "How matching works".
 
-The page starts with a setup checklist: whether Confluence can be reached (install the app on Confluence too if it cannot), and a reminder to enable the MCP tools in Atlassian Administration.
+The page starts with a setup checklist: whether Confluence can be reached (add the Confluence connection to the installation if it cannot), and a reminder to enable the MCP tools in Atlassian Administration.
 
 | Setting | Allowed values | Default |
 |---|---|---|
