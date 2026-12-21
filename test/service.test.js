@@ -599,6 +599,17 @@ describe('asset copy of sign-offs', () => {
     expect(assetKeys(storage)).toEqual(['asset-signoffs:ASSET-402']);
   });
 
+  it('a Rovo-style sign-off (no asset id, parts as one string, tag only in the summary, empty description) is readable as parts last time with no issue key given', async () => {
+    const t = { id: '10066', key: 'FLEET-6', fields: { summary: 'Forklift ASSET-402 leaking again', description: null, created: '2026-12-20T10:00:00Z', status: { name: 'To Do' } } };
+    const site = jiraSite({ issues: { 'FLEET-6': t }, search: [t] });
+    const { svc, storage } = make({ requestJira: site });
+    const r = await svc.logDiagnosticSignoff({ issueKey: 'FLEET-6', technician: 'Ana', completedSteps: '["Isolated the cylinder","Replaced the seal kit"]', partsNeeded: 'HC-4471-K', source: 'mcp', actorAccountId: CALLER });
+    expect(r).toMatchObject({ ok: true, assetCopySaved: true, assetCopyAssetId: 'ASSET-402', partsRequested: ['HC-4471-K'] });
+    expect(await storage.get('asset-signoffs:ASSET-402')).toEqual([{ issueId: '10066', issueKey: 'FLEET-6', signedAt: '2026-12-10T12:00:00.000Z', partsNeeded: ['HC-4471-K'] }]);
+    const h = await svc.getAssetHistory({ assetId: 'ASSET-402', currentKey: null });
+    expect(h.partsLastTime).toEqual({ parts: ['HC-4471-K'], signedAt: '2026-12-10T12:00:00.000Z', issueKey: 'FLEET-6' });
+  });
+
   it('writes the copy for any asset the ticket names, not only the first', async () => {
     const { svc, storage } = make({ requestJira: jiraSite({ issues: taggedIn({ summary: 'ASSET-402 towing ASSET-9', description: null }) }) });
     expect((await svc.logDiagnosticSignoff(signoff({ assetId: 'asset-9', partsNeeded: ['P-1'] }))).assetCopySaved).toBe(true);

@@ -79,10 +79,10 @@ describe('issue panel', () => {
     fakeResolver();
     const root = await mount();
     const boxes = byType(root, 'Checkbox');
-    expect(boxes.find((b) => b.props.name === 'p-2b').props.isChecked).toBe(true); // loaded from storage
-    await act(async () => boxes.find((b) => b.props.name === 'p-2b').props.onChange({ target: { checked: false } }));
-    await act(async () => boxes.find((b) => b.props.name === 's-1a').props.onChange({ target: { checked: true } }));
-    await act(async () => boxes.find((b) => b.props.name === 'part-HC-4471-K').props.onChange({ target: { checked: true } }));
+    expect(boxes.find((b) => b.props.value === 'p-2b').props.isChecked).toBe(true); // loaded from storage
+    await act(async () => boxes.find((b) => b.props.value === 'p-2b').props.onChange({ target: { checked: false } }));
+    await act(async () => boxes.find((b) => b.props.value === 's-1a').props.onChange({ target: { checked: true } }));
+    await act(async () => boxes.find((b) => b.props.value === 'HC-4471-K').props.onChange({ target: { checked: true } }));
     await flush();
     expect(invoke).toHaveBeenCalledWith('getChecklist', { pageId: '1' });
     expect(invoke).toHaveBeenCalledWith('setChecklistItem', { pageId: '1', itemId: 's-1a', checked: true });
@@ -134,7 +134,7 @@ describe('issue panel', () => {
   it('flips a tick back and warns when it fails to save', async () => {
     fakeResolver({ setChecklistItem: () => ({ error: 'Invalid checklist item' }) });
     const root = await mount();
-    const box = () => byType(root, 'Checkbox').find((b) => b.props.name === 's-1a');
+    const box = () => byType(root, 'Checkbox').find((b) => b.props.value === 's-1a');
     await act(async () => box().props.onChange({ target: { checked: true } }));
     await flush();
     expect(box().props.isChecked).toBe(false);
@@ -217,10 +217,33 @@ describe('sign-off consequences in the panel', () => {
     expect(out).toContain('Search procedures');
   });
 
+  it('names each checkbox by its step text, never by an internal id', async () => {
+    fakeResolver();
+    const root = await mount();
+    const boxes = byType(root, 'Checkbox');
+    expect(boxes.find((b) => b.props.value === 's-1a').props).toMatchObject({ name: 'Lockout the key switch', label: 'Lockout the key switch' });
+    expect(boxes.find((b) => b.props.value === 'p-2b').props).toMatchObject({ name: 'Replace seal kit', label: 'Replace seal kit' });
+    expect(boxes.find((b) => b.props.value === 'HC-4471-K').props).toMatchObject({ name: 'HC-4471-K', label: 'HC-4471-K' });
+    for (const b of boxes) expect(b.props.name).not.toMatch(/^(s|p)-[0-9a-z]+$/);
+  });
+
+  it('shows the sign-off time as a readable UTC time, not a raw ISO string', async () => {
+    fakeResolver({ signOff: (p) => ({ ok: true, issueKey: 'FLEET-9', signedAt: '2026-12-20T12:31:17.482Z', partsRequested: p.partsNeeded }) });
+    const root = await mount();
+    await act(async () => byType(root, 'Checkbox').find((b) => b.props.value === 's-1a').props.onChange({ target: { checked: true } }));
+    await act(async () => byType(root, 'Textfield').find((t) => t.props.name === 'technician').props.onChange({ target: { value: 'Ana' } }));
+    await act(async () => byType(root, 'LoadingButton')[0].props.onClick());
+    await flush();
+    const out = texts(root);
+    expect(out).toContain('2026-12-20 12:31 UTC');
+    expect(out).not.toContain('12:31:17');
+    expect(out).not.toContain('T12:31');
+  });
+
   it('says why no asset copy was kept, without calling the sign-off failed', async () => {
     fakeResolver({ signOff: (p) => ({ ok: true, issueKey: 'FLEET-9', signedAt: 'T', partsRequested: p.partsNeeded, assetCopySaved: false, assetCopyNote: 'The sign-off was posted, but this ticket does not name that asset, so its parts are not kept for the asset\'s later tickets.', labelsAdded: true }) });
     const root = await mount();
-    await act(async () => byType(root, 'Checkbox').find((b) => b.props.name === 's-1a').props.onChange({ target: { checked: true } }));
+    await act(async () => byType(root, 'Checkbox').find((b) => b.props.value === 's-1a').props.onChange({ target: { checked: true } }));
     await act(async () => byType(root, 'Textfield').find((t) => t.props.name === 'technician').props.onChange({ target: { value: 'Ana' } }));
     await act(async () => byType(root, 'LoadingButton')[0].props.onClick());
     await flush();
@@ -232,7 +255,7 @@ describe('sign-off consequences in the panel', () => {
   it('warns, without calling the sign-off failed, when the labels were not added', async () => {
     fakeResolver({ signOff: (p) => ({ ok: true, issueKey: 'FLEET-9', signedAt: 'T', partsRequested: p.partsNeeded, labelsAdded: false, labelsNote: 'The sign-off comment was posted, but you cannot edit this issue, so the labels were not added.' }) });
     const root = await mount();
-    await act(async () => byType(root, 'Checkbox').find((b) => b.props.name === 's-1a').props.onChange({ target: { checked: true } }));
+    await act(async () => byType(root, 'Checkbox').find((b) => b.props.value === 's-1a').props.onChange({ target: { checked: true } }));
     await act(async () => byType(root, 'Textfield').find((t) => t.props.name === 'technician').props.onChange({ target: { value: 'Ana' } }));
     await act(async () => byType(root, 'LoadingButton')[0].props.onClick());
     await flush();

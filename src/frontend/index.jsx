@@ -14,6 +14,11 @@ const card = xcss({
 });
 
 const fmtDate = (iso) => (iso ? new Date(iso).toISOString().slice(0, 10) : '');
+// "2026-12-20 12:31 UTC". An unreadable value is shown as it came rather than throwing.
+const fmtDateTime = (iso) => {
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? `${new Date(t).toISOString().slice(0, 16).replace('T', ' ')} UTC` : String(iso ?? '');
+};
 
 // Resolver call that never throws: errors come back as { error }.
 async function call(name, payload) {
@@ -131,7 +136,7 @@ function SopSearch({ onSearch }) {
 function SopCard({ sop, checked, onToggle, onSearch }) {
   const top = sop?.matches?.[0];
   const item = (i) => (
-    <Checkbox key={i.id} name={i.id} value={i.id} label={i.text} isChecked={Boolean(checked[i.id])} onChange={(e) => onToggle(i.id, e.target.checked)} />
+    <Checkbox key={i.id} name={i.text} value={i.id} label={i.text} isChecked={Boolean(checked[i.id])} onChange={(e) => onToggle(i.id, e.target.checked)} />
   );
   return (
     <Box xcss={card}>
@@ -194,7 +199,7 @@ function SignoffCard({ ctxAsset, sop, checked }) {
           <Stack space="space.050">
             <Text><Strong>Parts from the procedure</Strong></Text>
             {top.parts.map((p) => (
-              <Checkbox key={p} name={`part-${p}`} value={p} label={p} isChecked={Boolean(parts[p])} onChange={(e) => setParts({ ...parts, [p]: e.target.checked })} />
+              <Checkbox key={p} name={p} value={p} label={p} isChecked={Boolean(parts[p])} onChange={(e) => setParts({ ...parts, [p]: e.target.checked })} />
             ))}
           </Stack>
         )}
@@ -209,7 +214,7 @@ function SignoffCard({ ctxAsset, sop, checked }) {
         {result?.error && <SectionMessage appearance="error"><Text>{result.error}</Text></SectionMessage>}
         {result?.ok && (
           <SectionMessage appearance="success" title="Signed off">
-            <Text>Comment added to {result.issueKey} at {result.signedAt}. {result.partsRequested.length} part(s) requested.</Text>
+            <Text>Comment added to {result.issueKey} at {fmtDateTime(result.signedAt)}. {result.partsRequested.length} part(s) requested.</Text>
           </SectionMessage>
         )}
         {result?.ok && result.assetCopyNote && (

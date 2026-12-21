@@ -279,6 +279,12 @@ describe('htmlToText / adfToText', () => {
     expect(adfToText(adf).trim()).toBe('Replaced seal');
     expect(adfToText(null)).toBe('');
   });
+  it('keeps the display text of a mention (Jira adds attrs.text when a comment is read back)', () => {
+    const adf = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Submitted by: ' }, { type: 'mention', attrs: { id: '5b10ac8d82e05b22cc7d4ef5', text: '@Ana Ruiz' } }] }] };
+    expect(adfToText(adf).trim()).toBe('Submitted by: @Ana Ruiz');
+    // A mention with no text (as posted, before Jira fills it in) adds nothing and does not throw.
+    expect(adfToText({ type: 'mention', attrs: { id: 'x' } })).toBe('');
+  });
 });
 
 describe('summariseHistory', () => {
