@@ -351,6 +351,8 @@ export function adfToText(node) {
   if (typeof node === 'string') return node;
   if (node.type === 'text') return node.text ?? '';
   if (node.type === 'hardBreak') return '\n';
+  // A mention carries its display text (for example "@Ana Lee") in attrs.text.
+  if (node.type === 'mention') return typeof node.attrs?.text === 'string' ? node.attrs.text : '';
   const inner = (node.content ?? []).map(adfToText).join('');
   return ['paragraph', 'heading', 'listItem', 'codeBlock'].includes(node.type) ? `${inner}\n` : inner;
 }

@@ -22,7 +22,7 @@ There are four ways to use it, all backed by the same code:
 
 ### Issue panel
 
-The panel (`jira:issuePanel`, key `oldhand-panel`) appears on Jira and JSM issues. It reads the asset ID from the summary and description. Examples are ASSET-402, UNIT-12, BUS-7, GEN-3 and TRUCK-55. If no asset ID is found, type one and click Load. To switch to another asset, click Change.
+The panel (`jira:issuePanel`, key `oldhand-panel`) works on Jira and JSM issues. It is not shown on its own: open an issue, click the Apps menu (the grid icon under the issue title) and choose **Old Hand**. It reads the asset ID from the summary and description. Examples are ASSET-402, UNIT-12, BUS-7, GEN-3 and TRUCK-55. If no asset ID is found, type one and click Load. To switch to another asset, click Change.
 
 The panel has three cards.
 
@@ -67,7 +67,7 @@ A site admin also has to turn the tools on (see [Enable the MCP server](#enable-
 
 ### Fleet health
 
-Every Jira project gets a **Fleet health** page (`jira:projectPage`, key `oldhand-fleet`). It ranks the assets in that project by the number of tickets in the repeat window (90 days by default). Each row shows the asset tag, the ticket count, a repeat-failure flag (same window and threshold as the panel), the most recent ticket (a link and its created date) and the time between tickets.
+Every Jira project can have a **Fleet health** page (`jira:projectPage`, key `oldhand-fleet`). It is not added to the project sidebar for you. In the project, click **+** in the sidebar, choose **Apps**, then **Fleet health**, then **Add to navigation**. It ranks the assets in that project by the number of tickets in the repeat window (90 days by default). Each row shows the asset tag, the ticket count, a repeat-failure flag (same window and threshold as the panel), the most recent ticket (a link and its created date) and the time between tickets.
 
 It reads the newest 100 to 200 tickets of the project in one or two searches, always as the signed-in user, so it counts only tickets that user can see. Asset tags come from each ticket's own summary and description with the prefixes in Settings; a ticket that names two assets counts for both. When the project has more than 200 tickets, the page says it is showing the most recent 200 and gives no time-between-tickets figure. It shows at most 50 assets. It never shows ticket text, parts or sign-offs. A project with no tagged tickets shows an empty state that points to the app's Get started page for demo data and prefixes.
 
@@ -216,8 +216,8 @@ The skill reads the ticket, checks the asset history, and finds the SOP. It asks
 2. Deploy to production first: `forge deploy -e production`.
 3. In the Forge developer console (developer.atlassian.com/console/myapps), open the app. Go to Distribution, set sharing to enabled, fill the required fields, save, and copy the installation link. The link installs the production environment.
 4. Install the app on your site from that link, on Jira and on Confluence, and allow access when asked. Procedure search needs the Confluence install; without it no procedure shows.
-5. Open the app's Get started page. In the "Demo data" section, type a Jira project key (for example FLEET) and a Confluence space key (for example OPS), then click **Load demo data**. No API token and no script are needed.
-6. Open the forklift ticket the page links to. The panel shows the repeat-failure alert, the repair procedure and the parts. Confluence search indexing can take a minute before the procedure shows.
+5. Open the app's Get started page: in Jira go to **Settings > Apps > Get started** (or click the app's "Get started" link). It is not in the admin sidebar. In the "Demo data" section, type a Jira project key (for example FLEET) and a Confluence space key (for example OPS), then click **Load demo data**. No API token and no script are needed.
+6. Open the forklift ticket the page links to. Click the Apps menu (the grid icon under the issue title) and choose **Old Hand**. The panel shows the repeat-failure alert, the repair procedure and the parts. Confluence search indexing can take a minute before the procedure shows.
 
 Installation link: <paste from Distribution page>
 
@@ -288,7 +288,7 @@ Matching is deterministic. The app does not use an AI model.
 
 ## Configuration
 
-A Jira administrator sets the app up on the **Old Hand** page in Jira settings (Apps, or the Get started page for apps). Only Jira administrators can open it or save changes; the app checks this on the server every time. With nothing saved, the app behaves as described in "How matching works".
+A Jira administrator sets the app up on the **Old Hand** page: in Jira go to **Settings > Apps > Get started** (or click the app's "Get started" link). It is not in the admin sidebar. Only Jira administrators can open it or save changes; the app checks this on the server every time. With nothing saved, the app behaves as described in "How matching works".
 
 The page starts with a setup checklist: whether Confluence can be reached (install the app on Confluence too if it cannot), and a reminder to enable the MCP tools in Atlassian Administration.
 
