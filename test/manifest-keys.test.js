@@ -26,6 +26,12 @@ describe('module keys and names', () => {
   });
 });
 
+describe('installation', () => {
+  it('Jira and Confluence share one installation: Jira required, Confluence optional', () => {
+    expect(manifest.app.compatibility).toEqual({ jira: { required: true }, confluence: { required: false } });
+  });
+});
+
 describe('links that must not drift', () => {
   it('the sign-off action description names the label the code writes', () => {
     const action = modules.action.find((a) => a.key === 'log-diagnostic-signoff');
